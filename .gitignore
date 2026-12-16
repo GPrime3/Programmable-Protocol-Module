@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+obj_dir/
+*.vcd
+*.fst
+*.log
+core
+core.*
+.vscode/
+*.hex
