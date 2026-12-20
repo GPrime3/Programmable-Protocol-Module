@@ -17,15 +17,15 @@ For a prepared, recent native installation with `sby`, `yosys`, `yosys-smtbmc`, 
 | `bash verification/formal/run.sh loader` | Integrated engine proof and cover |
 | `make -f verification/rtl.mk formal-prove` | All five safety tasks |
 | `make -f verification/rtl.mk formal-cover` | All five sets of example traces |
-| `make -f verification/rtl.mk formal-faults` | Three baseline proofs followed by three negative tests |
+| `make -f verification/rtl.mk formal-faults` | Three baseline proofs followed by five negative tests |
 
 ## What is proved
 
 All five proof tasks require the base case and temporal induction to succeed. The configured induction depth is three. Successful induction establishes the listed invariants for arbitrary execution lengths under the stated assumptions. A bounded check, an induction result of UNKNOWN or a timeout cannot satisfy the runner.
 
 - **FIFO** at depths 1, 3 and 4. Check occupancy, reset, ready/valid, no underflow or overflow, same-cycle replacement in a full queue and stability while backpressured. A shift queue stores accepted 32-bit words independently of the ring pointers. A mapping assertion compares every occupied slot, including across wraparound. Simultaneous transfer removes the old head first. Reset discards outstanding data.
-- **CPU**. Check reset, HALT entry and state retention, branch destinations, CMP flag and register preservation, WAIT, level-sensitive WAITPIN, HOST PULL/PUSH handshakes and register effects. The WAIT specification counts elapsed cycles upwards. The implementation counts remaining cycles downwards. The invariant relates both quantities for every 12-bit count, including 4095. With no intervening reset, WAIT N consumes max(1,N) rising edges.
-- **Integrated loader**. Use the full engine with two depth-four FIFOs and 256 × 16 instruction RAM. Check the load lock during run, write contents and address, descriptor updates, retention, length limit, sticky overflow until reset, incomplete image lockout, fetch fault, GPIO release, inactive flush and blocked host transfers. One arbitrary fixed address checks memory stability and permitted writes for any of the 256 locations.
+- **CPU**. Check reset, HALT entry and state retention, branch destinations, CMP flag and register preservation, masked IN destination and flag effects, WAIT, level-sensitive WAITPIN, HOST PULL/PUSH handshakes and register effects. The WAIT specification counts elapsed cycles upwards. The implementation counts remaining cycles downwards. The invariant relates both quantities for every 12-bit count, including 4095. With no intervening reset, WAIT N consumes max(1,N) rising edges.
+- **Integrated loader**. Use the full engine with two depth-four FIFOs and 256 × 16 instruction RAM. Check the load lock during run, write contents and address, descriptor updates, retention, length limit, sticky overflow until reset, incomplete image lockout, fetch fault, GPIO release through stop and reset, inactive flush and blocked host transfers. One arbitrary fixed address checks memory stability and permitted writes for any of the 256 locations.
 
 Inside the integrated proof, each FIFO also asserts that its pointers and occupancy agree. During development the induction step considered an unreachable starting state with seven entries in a four-word RX FIFO. Adding these **assertions** makes the solver prove the missing invariant. The FIFO count is never constrained by an assumption.
 
@@ -44,8 +44,8 @@ Cover mode has a 14-step search limit and uses the same reset and fetch contract
 | Block | Goals | Examples |
 | --- | ---: | --- |
 | FIFO | 4 per depth × 3 | Full replacement, empty no-bypass, release after backpressure, reset from full |
-| CPU | 10 | HALT retention, delays 0/1/3, maximum-delay entry, pin and HOST releases, branch to 255 and PC wrap |
-| Engine | 8 | Incomplete image, blocked live write, fetch trap, shorter replacement, PULL stall, full RX, post-HALT drain, execution from PC zero |
+| CPU | 12 | Both IN flag transitions, HALT retention, delays 0/1/3, maximum-delay entry, pin and HOST releases, branch to 255 and PC wrap |
+| Engine | 10 | Stop and reset with nonzero internal enables outside the image, incomplete image, blocked live write, fetch trap, shorter replacement, PULL stall, full RX, post-HALT drain, execution from PC zero |
 
 Look up which source property produced each trace in the task's PASS file. Trace numbering can differ between runs. The runner copies the VCDs beside the summary. To inspect the first integrated trace, run
 
@@ -60,6 +60,8 @@ Each mutation is made in a temporary RTL copy. A six-step bounded search must fi
 
 | Test directory | Injected bug | What to inspect in trace.vcd |
 | --- | --- | --- |
+| `bounds_oe_mutant` | Restore the old fault-only enable mask | `run`, `reset`, `pc`, `image_words`, `core_oe`, `gpio_oe` |
+| `in_flag_mutant` | Preserve Z on IN | `instruction`, `gpio_in`, `z_flag` |
 | `fifo4_mutant` | Invert bit 0 of a valid output | `in_data`, `out_data`, `out_valid`, `level` |
 | `cpu_mutant` | Preload WAIT with N−2 | `instruction`, `pc`, `f_age`, `wait_counter` |
 | `loader_mutant` | Allow RAM writes while running | `run`, `load_valid`, `load_ready`, `pc`, `instruction`, `f_addr`, `f_mem` |
@@ -68,4 +70,4 @@ Each mutation is made in a temporary RTL copy. A six-step bounded search must fi
 gtkwave obj_dir/formal/cpu_mutant/trace.vcd
 ```
 
-A FAIL in a mutant directory is intentional only when the launcher reports DETECTED. A clean regression must end with `FORMAL_PASS 5 induction proofs, 30 cover goals, 3 mutations detected`. Generated results are summarized in `obj_dir/formal/all.json`.
+A FAIL in a mutant directory is intentional only when the launcher reports DETECTED. A clean regression must end with `FORMAL_PASS 5 induction proofs, 34 cover goals, 5 mutations detected`. Generated results are summarized in `obj_dir/formal/all.json`.

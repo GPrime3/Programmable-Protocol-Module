@@ -23,7 +23,7 @@ Look for `UVM_ENGINE_PASS` in the make output. The runner checks the observation
 - **Engine scoreboard** — reconstructs the program from accepted loads and models the PC, registers, Z, waits, GPIO and queues. It predicts port handshakes, read data, levels, image status, fault, GPIO, PC and HALT every cycle. Internal architectural state is inferred from observable behavior. The existing Python regression provides direct internal-state comparisons.
 - **Pin checker** — compares the actual serial pins with accepted host bytes. It does not consume the ISA predictor's expected data. The SPI fixture inverts MOSI on MISO. I²C uses an ideal resolved bus with target-controlled ACK and stretching.
 
-The sequence exercises partial loads, blocked writes, a 256-word image, overflow, a fetch outside the image, stop/restart, synchronous reset during full queues and draining RX after HALT. The timed GPIO program uses WAIT, WAITPIN, masked I/O, BZ and conditional INC. The protocol programs come from `verification/programs/host_{spi,uart,i2c}.asm` through the existing assembler.
+The sequence checks NOP and HALT with nonzero padding and five unsupported decode classes. It also exercises partial loads, blocked writes, a 256-word image, overflow, a fetch outside the image, stop/restart, synchronous reset during full queues and draining RX after HALT. The timed GPIO program uses WAIT, WAITPIN, masked I/O, BZ and conditional INC. The protocol programs come from `verification/programs/host_{spi,uart,i2c}.asm` through the existing assembler.
 
 | Gate per seed | Required observations |
 | --- | --- |
@@ -54,9 +54,9 @@ Verilator 5.54.0, UVM 1.2, Z3 4.13.4 and FIFO depth 4. Each positive run passed 
 
 | Seed | Clock edges | Host TX accepted | Host RX consumed | Random plans |
 | ---: | ---: | ---: | ---: | ---: |
-| 314159 | 53,042 | 260 | 237 | 14 |
-| 42 | 52,816 | 183 | 160 | 14 |
-| 271828 | 53,020 | 231 | 208 | 14 |
-| Total | 158,878 | 674 | 605 | 42 |
+| 314159 | 53,223 | 259 | 236 | 14 |
+| 42 | 53,220 | 264 | 241 | 14 |
+| 271828 | 53,253 | 270 | 247 | 14 |
+| Total | 159,696 | 793 | 724 | 42 |
 
 Seed 314159 detected all three timing mutations. The extra baseline run for those mutations is excluded from the table. Counts can differ with another toolchain. The bundled UVM macros and library produce nonfatal width and unsigned-comparison warnings at compilation. The UVM report counts refer to simulation.

@@ -39,6 +39,9 @@ always @(posedge clk) begin
         assert(core_reset == !f_running);
         assert(fault == (load_error || (f_running && f_bad_pc)));
         if (fault) assert(gpio_oe==0 && !tx_ready);
+        // A stop/reset request can clear fault before the CPU samples reset.
+        // A stale output enable must stay masked even on that recovery edge.
+        if (f_bad_pc) assert(gpio_oe==0);
         if (!f_running) assert(!tx_ready && !rx_valid);
         if ($past(!f_running))
             assert({pc,halted,tx_level,rx_level,gpio_oe,gpio_out} == 0);
@@ -59,6 +62,8 @@ always @(posedge clk) begin
         cover(run && !reset && !image_valid && image_words==1 && !load_error);
         cover(f_running && load_valid && !load_ready && !f_bad_pc);
         cover(f_running && f_bad_pc && halted && fault);
+        cover(image_valid && f_bad_pc && core_oe!=0 && !run && !reset);
+        cover(image_valid && f_bad_pc && core_oe!=0 && run && reset);
         cover(image_valid && image_words==1 && $past(f_load && image_valid && image_words>1));
         cover(f_running && f_blocked_pull && tx_valid && tx_ready);
         cover(f_running && f_blocked_push && rx_level==4);

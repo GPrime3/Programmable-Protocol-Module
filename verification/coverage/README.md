@@ -26,7 +26,7 @@ Both benches instantiate the same depth-four engine. The runner normalizes only 
 | --- | ---: | --- |
 | Existing directed firmware | 23 | Load via the real host interface, compare the engine and CPU models per edge, check end states and serial pins |
 | Randomized legal ALU programs | 8 | Use the existing seed 314159 generator and compare the full 256-word programs through the engine |
-| Host integration | 9 | Replay the full depth-four host suite with seed 314159 |
+| Host integration | 11 | Replay the full depth-four host suite with seed 314159 |
 | Engine UVM | 3 | Seeds 314159, 42 and 271828, 14 plans each, require a clean runtime summary and observation marker |
 | New directed tests | 3 | Check reserved instructions, individual GPIO pins and RAM replacement |
 
@@ -34,15 +34,17 @@ For the Python bench, the SystemVerilog monitor independently collects each acce
 
 ## Reference run
 
-The baseline is the first 43 runs. Only the last three add to the final column. The default configuration checked 283,505 observed clock edges over 46 runs, including loading and reset. Counts reflect instrumented points under the pinned compiler.
+The baseline is the first 45 runs. The final column includes three additional directed tests. The default configuration checked 284,642 observed clock edges over 48 runs, including loading and reset. Counts reflect instrumented points under the pinned compiler.
 
 | Verilator metric | Baseline | Final | Total |
 | --- | ---: | ---: | ---: |
-| Line points | 50 | 53 | 53 |
-| Branch outcomes | 55 | 56 | 56 |
-| Expression points | 94 | 95 | 95 |
+| Line points | 53 | 53 | 53 |
+| Branch outcomes | 56 | 56 | 56 |
+| Expression points | 96 | 96 | 96 |
 | Toggle directions outside instruction RAM | 2,073 | 2,096 | 2,096 |
-| Instruction RAM toggle directions | 3,618 | 8,192 | 8,192 |
+| Instruction RAM toggle directions | 3,626 | 8,192 | 8,192 |
+
+The GPIO recovery fix replaced two expression outcomes for `fault` with three for `load_error || !in_range`. That raises the inventory from 10,492 to 10,493 points. The UVM raw instruction tests now exercise the reserved decode paths before the three additional tests run.
 
 A line point can span several source lines. The compiler assigns its own counters for branches and expressions. Expression hits do not establish MC/DC. The width limit is raised to 4,096 bits so the 256 × 16 instruction RAM is instrumented. Counting 0-to-1 and 1-to-0 separately gives 8,192 RAM points. Keep them separate when assessing control logic.
 

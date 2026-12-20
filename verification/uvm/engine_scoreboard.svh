@@ -25,16 +25,27 @@ class engine_scoreboard extends uvm_subscriber #(observation);
                                           cycles,pc,field,predicted,actual))
     endfunction
 
+    // Raw loader words may have noncanonical padding. Unknown functions
+    // stall the core while the host can still interact with the queues.
+    function bit reserved(insn_t w);
+        case (w[15:12])
+            0: return w[11:9] > 1;
+            2: return w[7:4] > 10;
+            6: return w[7:6] != 0;
+            7: return w[11:10] == 3;
+            default: return w[15:12] > 8;
+        endcase
+    endfunction
+
     function void execute(insn_t w, observation t);
         bit [1:0] d=w[11:10], s=w[9:8], io=w[10:9];
         bit [7:0] mask=w[8:1], next_pc=pc+8'd1;
         bit take;
-        if (w[15:12]>8) `uvm_fatal("PROGRAM","Unexpected opcode")
+        if (reserved(w)) return;
         op_seen[w[15:12]]=1;
         if (pc==255) top_addr++;
         case (w[15:12])
-            0: if (w==16'h0200) begin stopped=1; next_pc=pc; end
-               else if (w!=0) `uvm_fatal("PROGRAM","Bad SYS function")
+            0: if (w[11:9]==1) begin stopped=1; next_pc=pc; end
             1: r[d]=32'(w[9:0]);
             2: begin
                 case (w[7:4])
@@ -103,9 +114,12 @@ class engine_scoreboard extends uvm_subscriber #(observation);
         nrx=rx.size();
         ins=int'(pc)<image.size() ? image[pc] : 16'h0200;
         can_pop=active && !stopped && ins[15:11]==5'b10000 && ntx>0;
-        tx_ok=active && !stopped && ins!=16'h0200 && (ntx<DEPTH || can_pop);
+        tx_ok=active && !stopped && ins[15:9]!=7'd1 && (ntx<DEPTH || can_pop);
         rx_ok=active && nrx!=0;
         expect_value("load_ready",32'(t.load_ready),32'(load_ok));
+        // Check the pre-edge pad enables before a synchronous flush can hide them.
+        if (committed && int'(pc)>=image.size())
+            expect_value("OE while out of bounds",32'(t.prior_oe),0);
         expect_value("tx_ready",32'(t.tx_ready),32'(tx_ok));
         expect_value("rx_valid",32'(t.rx_valid),32'(rx_ok));
         if (rx_ok) expect_value("rx_data",t.rx_data,rx[0]);

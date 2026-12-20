@@ -9,18 +9,22 @@ import tempfile
 
 CFG = Path("verification/formal/engine.sby")
 OUT = Path("obj_dir/formal")
-COVERS = {"fifo1": 4, "fifo3": 4, "fifo4": 4, "cpu": 10, "loader": 8}
-# Block, source module, old and new RTL, and allowed failing checks.
+COVERS = {"fifo1": 4, "fifo3": 4, "fifo4": 4, "cpu": 12, "loader": 10}
+# Test name, proof block, source module, old and new RTL, allowed failures.
 MUTATIONS = [
-    ("fifo4", "word_fifo", "out_valid ? storage[head]", "out_valid ? (storage[head] ^ 32'd1)",
+    ("fifo4", "fifo4", "word_fifo", "out_valid ? storage[head]", "out_valid ? (storage[head] ^ 32'd1)",
      ("assert(out_data == f_queue[0])",)),
-    ("cpu", "protocol_cpu", "instruction[11:0] - 12'd1", "instruction[11:0] - 12'd2",
+    ("cpu", "cpu", "protocol_cpu", "instruction[11:0] - 12'd1", "instruction[11:0] - 12'd2",
      ("assert({1'b0,wait_counter} +",)),
-    ("loader", "protocol_engine", "if (load_fire) imem[write_addr]",
+    ("loader", "loader", "protocol_engine", "if (load_fire) imem[write_addr]",
      "if (load_fire || (active && load_valid)) imem[write_addr]",
      # An illegal write can change a fetched instruction even when the
      # independently watched address in this witness points elsewhere.
      ("assert($stable(f_mem))", "assert($stable(instruction))")),
+    ("bounds_oe", "loader", "protocol_engine", "(load_error || !in_range) ? 8'd0 : core_oe",
+     "fault ? 8'd0 : core_oe", ("if (f_bad_pc) assert(gpio_oe==0)",)),
+    ("in_flag", "cpu", "protocol_cpu", "z_flag <= (masked_input == 8'd0);",
+     "z_flag <= z_flag;", ("assert(z_flag == ($past(f_sample) == 0))",)),
 ]
 
 
@@ -81,8 +85,8 @@ def check(cmd, block, mode, cwd):
 
 
 def negative(cmd, case, cwd):
-    block, module, old, new, expected = case
-    name = block + "_mutant"
+    label, block, module, old, new, expected = case
+    name = label + "_mutant"
     src = cwd / "rtl" / (module + ".sv")
     original = src.read_text()
     if original.count(old) != 1:

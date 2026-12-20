@@ -52,6 +52,14 @@ module tb_protocol_engine #(parameter int unsigned DEPTH = 4);
         else $fatal(1, "HOST transfer advanced incorrectly or changed Z");
     a_protect: assert property (@(posedge clk) run |-> !load_ready)
         else $fatal(1, "Programming while running");
+    a_load_hold: assert property (@(posedge clk) disable iff (reset)
+        load_valid && !load_ready |=> load_valid && $stable({load_data,load_last}))
+        else $fatal(1, "Host changed a pending loader word");
+    // Sample before the synchronous clear. Do not disable this on stop/reset.
+    a_bounds_oe: assert property (@(posedge clk)
+        image_valid && {1'b0, pc} >= image_words |-> gpio_oe == 0)
+        else $fatal(1, "Out-of-image GPIO drive: pc=%h oe=%h run=%b reset=%b",
+                    pc, gpio_oe, run, reset);
     a_output: assert property (@(posedge clk) disable iff (dut.core_reset)
         dut.push_valid && !dut.push_ready |=> dut.push_valid && $stable(dut.push_data))
         else $fatal(1, "Pending PUSH lost its payload");

@@ -74,7 +74,7 @@ To reproduce a specific assembly program, use `make -f verification/rtl.mk progr
 | uart_send / uart_recv | GPIO0, 8N1, one 0x53 byte, 868 clocks per bit. TX checks each level for the full slot. RX checks sample times and stop bit. |
 | i2c_ack / i2c_nack / i2c_stretch | GPIO0 SCL, GPIO1 SDA, ideal pull-ups, nominal 500 cycles per half-period. One raw 0xA5 byte, ninth-clock ACK or NACK, START and STOP. R2 contains 0 for ACK and 2 for NACK. |
 
-Protocol timing is implemented in assembly. For example, the two I²C data paths take equal time because one executes a JMP and the other a NOP. These tests cover selected byte transfers. Multi-byte transactions, SPI receive, full I²C addressing, real pad behavior, CDC and physical timing closure remain open.
+Protocol timing is implemented in assembly. For example, the two I²C data paths take equal time because one executes a JMP and the other a NOP. These tests cover selected byte transfers. The engine suite also checks full-duplex SPI Mode 0. Multi-byte I²C transactions, full addressing, real pad behavior, CDC and physical timing closure remain open.
 
 ### ALU design and coverage
 
@@ -82,7 +82,7 @@ Read `rtl/protocol_cpu.sv` in two passes. The combinational logic selects a 32-b
 
 The core implements classes 0 through 8. HOST transfers use ready/valid ports. The standalone CPU bench ties them inactive. Use the engine bench for PULL and PUSH. Reserved primary opcodes hold state. WAIT 0 and 1 each take one cycle. WAIT N counts its issue edge. The chip wrapper must provide synchronized GPIO samples. Reset and HALT preserve the original interface.
 
-**ISA clarification.** This implementation follows the supplied Python model for IN. It writes the masked input and sets Z when that result is zero. Sections 7 and 13 of the initial ISA document say IN preserves Z. Update those two sections if adopting this behavior. The gpio test exercises both branch directions after IN.
+**Architectural checks.** IN sets Z when the masked input is zero, as specified in ISA sections 7 and 13. The gpio test exercises both branch directions. Run `make -f verification/rtl.mk architecture` for standalone PC wrap, masked IN followed by BZ, and integrated HOST flag preservation. These Python checks also run under `check` and `full-check` and add no RTL cycles to the table.
 
 ```bash
 make -f verification/rtl.mk random SEED=42
@@ -115,7 +115,7 @@ The optional build uses UVM_NO_DPI and allows nonfatal library warnings. The UVM
 
 ## Formal verification
 
-Run `make -f verification/rtl.mk formal` for FIFO, CPU and integrated loader safety proofs, cover traces and three fault injections. See [Formal verification](formal/README.md) for setup, assumptions, scope and waveform commands.
+Run `make -f verification/rtl.mk formal` for FIFO, CPU and integrated loader safety proofs, cover traces and five fault injections. See [Formal verification](formal/README.md) for setup, assumptions, scope and waveform commands.
 
 ## RTL code coverage
 

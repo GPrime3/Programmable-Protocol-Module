@@ -6,6 +6,8 @@ wire [127:0] f_regs = {registers[3], registers[2], registers[1], registers[0]};
 wire [16:0] f_ioz = {gpio_oe, gpio_out, z_flag};
 wire f_live = !reset && !halted;
 wire f_halt = instruction[15:9] == 7'b0000001;
+wire f_in = instruction[15:11] == 5'b00110;
+wire [7:0] f_sample = gpio_in & instruction[8:1];
 wire f_wait = instruction[15:12] == 4'h5;
 wire f_pin = instruction[15:12] == 4'h6;
 wire f_pin_ready = instruction[7:6] == 0 && gpio_in[instruction[11:9]] == instruction[8];
@@ -48,6 +50,11 @@ always @(posedge clk) begin
             assert($stable({pc, f_regs, f_ioz, wait_counter}));
         end else begin
             assert(!halted);
+            if ($past(f_in)) begin
+                assert(pc == $past(f_next));
+                assert(z_flag == ($past(f_sample) == 0));
+                assert($stable({gpio_out, gpio_oe, wait_counter}));
+            end
             if ($past(f_wait)) begin
                 assert(pc == ($past(f_done) ? $past(f_next) : $past(pc)));
                 assert($stable({f_regs, f_ioz}));
@@ -76,6 +83,8 @@ always @(posedge clk) begin
         end
 
         cover(!reset && halted && $past(halted && !reset));
+        cover(f_live && $past(f_live && f_in && !z_flag && gpio_in!=0) && z_flag);
+        cover(f_live && $past(f_live && f_in && z_flag) && !z_flag);
         cover(!reset && $past(f_live && f_wait && instruction[11:0]==0) && pc==$past(f_next));
         cover(!reset && $past(f_live && f_wait && instruction[11:0]==1) && pc==$past(f_next));
         cover(!reset && $past(f_live && f_wait && f_age==2 && f_done) && pc==$past(f_next));
@@ -88,11 +97,12 @@ always @(posedge clk) begin
     end
 end
 
-for (genvar f_r=0; f_r<4; f_r=f_r+1) begin: f_host_registers
+for (genvar f_r=0; f_r<4; f_r=f_r+1) begin: f_input_registers
     wire [31:0] f_value = registers[f_r];
     always @(posedge clk)
-        if (f_valid && $past(f_live && f_pull && pull_valid)) begin
-            if ($past(instruction[10:9]) == f_r) assert(f_value == $past(pull_data));
+        if (f_valid && $past(f_live && (f_in || (f_pull && pull_valid)))) begin
+            if ($past(instruction[10:9]) == f_r)
+                assert(f_value == $past(f_in ? {24'd0, f_sample} : pull_data));
             else assert($stable(f_value));
         end
 end

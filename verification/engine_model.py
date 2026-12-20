@@ -76,7 +76,8 @@ class Engine:
         pins = d.pins
         if d.fixture == 1:
             pins = 0 if cpu.gpio_out & 0x80 else 4
-        elif d.fixture == 2:
+        elif d.fixture == 2 and inside and not self.load_error:
+            # A bounds fault releases the pads even before stop/reset is sampled.
             pins &= ~cpu.gpio_oe | cpu.gpio_out
         valid = active and bool(self.rx)
         data = self.rx[0] if valid else 0
@@ -111,14 +112,14 @@ class Engine:
                     if d.tx_valid and len(self.tx) == self.depth:
                         self.events["replace_tx"] += 1
                     cpu.registers[reg] = self.tx.popleft()
-                    cpu.pc += 1
+                    cpu.pc = (cpu.pc + 1) & 0xff
                     self.events["pull"] += 1
                 else:
                     self.events["empty"] += 1
             elif push:
                 if len(self.rx) < self.depth:
                     self.rx.append(cpu.registers[reg])
-                    cpu.pc += 1
+                    cpu.pc = (cpu.pc + 1) & 0xff
                     self.events["push"] += 1
                 else:
                     self.events["full"] += 1
@@ -126,7 +127,6 @@ class Engine:
                 cpu.halted = True
             elif executing and not reserved(word):
                 cpu.step()
-            cpu.pc &= 0xff
             # An ingress transfer is visible to PULL on the following edge.
             if ready and d.tx_valid:
                 self.tx.append(d.tx_data)

@@ -29,7 +29,11 @@ $(SIM): $(SOURCES) verification/rtl.mk
 regression: $(SIM)
 	$(RUN)
 
-check: lint regression random
+.PHONY: architecture
+architecture:
+	$(PYTHON) -m unittest -v verification.test_architecture
+
+check: lint architecture regression random
 
 random: $(SIM)
 	$(PYTHON) -m verification.random_alu --seed $(SEED)

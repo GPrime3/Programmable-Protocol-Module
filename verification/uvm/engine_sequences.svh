@@ -85,6 +85,31 @@ class engine_sequence extends uvm_sequence #(bus_cycle);
         tick(0);
     endtask
 
+    // Exercise the decoder independently of the assembler's canonical padding.
+    task raw_decode();
+        insn_t invalid[$] = '{16'h0400, 16'h20b0, 16'h6140, 16'h7c00, 16'h9000};
+        tick(0,0,1,16'h0201,1);
+        tick(.send(1),.value(32'h55));
+        if (!last_cycle.halted || last_cycle.accepted)
+            `uvm_fatal("SYS","HALT alias accepted TX or failed to halt")
+        tick(0);
+        tick(0,0,1,16'h0001);
+        tick(0,0,1,16'h03ff,1);
+        tick();
+        if (last_cycle.halted) `uvm_fatal("SYS","NOP alias halted")
+        tick();
+        if (!last_cycle.halted) `uvm_fatal("SYS","Expected HALT after NOP alias")
+        tick(0);
+        foreach (invalid[i]) begin
+            tick(0,0,1,invalid[i]);
+            tick(0,0,1,16'h0200,1);
+            // The pin matches, but an unsupported WAITPIN mode must still stall.
+            repeat (3) tick(.pins(8'h01));
+            if (last_cycle.halted) `uvm_fatal("RAW","Reserved decode escaped its stall")
+            tick(0);
+        end
+    endtask
+
     // Interrupt two full pipelines. Stop retains the image, reset invalidates it.
     task interrupt_echo(bit global_reset);
         word_t data = p.payload;
@@ -181,6 +206,7 @@ class engine_sequence extends uvm_sequence #(bus_cycle);
         insn_t echo_prog[$];
         fixture=DIRECT;
         loader_cases();
+        raw_decode();
         for (int i=0;i<4;i++) begin
             plan();
             echo_prog.delete();

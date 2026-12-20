@@ -9,7 +9,7 @@ This document defines the initial 16-bit Instruction Set Architecture (ISA) for 
 -  **General-purpose registers:** 4 × 32-bit (`R0`–`R3`)
 -  **GPIO pins:** 8 bidirectional pins (`GPIO0`–`GPIO7`)
 -  **Instruction memory:** 256 × 16-bit words
--  **Program counter:** 8 bits
+-  **Program counter:** 8 bits. Sequential advancement wraps from address 255 to 0.
 -  **Initial status flag:** Zero flag (`Z`)
 -  **Target processor clock:** 100 MHz
 -  **Normal instruction latency:** 1 cycle unless otherwise specified
@@ -1225,7 +1225,7 @@ Rd <- zero_extend(GPIO_IN[7:0] AND MASK8)
 
   
 
-- No flags modified.
+- `Z` becomes 1 when the masked input is zero and 0 otherwise. A zero mask always sets `Z`. The next branch uses this new value.
 
   
 
@@ -2380,7 +2380,7 @@ The following instructions update `Z`:
 
 - `RSHIFT`
 
-  
+- `IN` (the result is the zero-extended masked GPIO sample)
 
 For result-producing instructions:
 
@@ -2554,6 +2554,10 @@ If `R0` and `R1` contain the same value, `CMP` sets `Z = 1` and `BZ` transfers c
 # 18. Reserved Opcode Policy
 
   
+
+The assembler emits zero in unused fields. The V1 hardware ignores padding in recognized instructions. For example, SYS uses bits 11 through 9, so raw words `0x0201` and `0x03FF` both halt. Use `0x0200` as the canonical HALT encoding.
+
+An unsupported primary opcode, SYS or ALU function, WAITPIN mode or branch condition holds the PC and architectural state, including the GPIO drive settings. It does not signal HALT or raise an engine fault. Stop the engine and replace the image to recover. The standalone Python CPU diagnoses unsupported instructions. The integrated engine model reproduces the hardware stall.
 
 Primary opcodes `1001` through `1111` are intentionally left unused in ISA v0.1.
 

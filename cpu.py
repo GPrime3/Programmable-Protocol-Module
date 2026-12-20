@@ -189,8 +189,8 @@ class ProtocolCPU:
                 f"Unsupported opcode: {opcode:04b}"
             )
 
-        
-
+        # Sequential execution wraps at the 8-bit program counter boundary.
+        self.pc &= 0xFF
         self.cycle_count += 1
 
 

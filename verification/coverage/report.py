@@ -7,11 +7,12 @@ from pathlib import Path
 
 # Instrumentation contract for the pinned 5.054 build at FIFO_DEPTH=4.
 # A missing counter is a configuration change, never a successful test.
-TOTALS = {"line": 53, "branch": 56, "expr": 95, "toggle": 2096, "imem": 8192}
+# The bounds mask uses three expression points (error, bad PC, normal drive).
+TOTALS = {"line": 53, "branch": 56, "expr": 96, "toggle": 2096, "imem": 8192}
 SOURCES = {"dut": "rtl/protocol_engine.sv", "dut.cpu": "rtl/protocol_cpu.sv",
            "dut.tx_fifo": "rtl/word_fifo.sv", "dut.rx_fifo": "rtl/word_fifo.sv"}
 SUITES = {"baseline": 6, "alu": 6, "control": 5, "protocols": 6,
-          "random": 8, "host": 9, "uvm": 3, "closure": 3}
+          "random": 8, "host": 11, "uvm": 3, "closure": 3}
 
 
 @dataclass(frozen=True, order=True)
