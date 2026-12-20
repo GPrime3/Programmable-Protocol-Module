@@ -58,9 +58,12 @@ module tb_protocol_engine #(parameter int unsigned DEPTH = 4);
 
     initial begin : replay
         int file, count, scanned;
+        int accepted;
+        logic [15:0] expected_image [0:255];
         logic pre_load_ready, pre_tx_ready, pre_rx_valid;
         logic [31:0] pre_rx_data;
         logic [7:0] pre_input;
+        accepted = 0;
         if (!$value$plusargs("vectors=%s", vectors)) $fatal(1, "Missing +vectors");
         if ($value$plusargs("wave=%s", wave)) begin
             $dumpfile(wave);
@@ -82,6 +85,22 @@ module tb_protocol_engine #(parameter int unsigned DEPTH = 4);
             pre_rx_data = rx_data;
             pre_input = gpio_in;
             #1;
+            // Reconstruct the image from accepted beats only. Check every
+            // committed location, including words never reached by the PC.
+            if (reset) accepted = 0;
+            else if (load_valid && pre_load_ready) begin
+                if (accepted >= 256) $fatal(1, "Accepted an overlong image");
+                expected_image[accepted] = load_data;
+                accepted++;
+                if (load_last) begin
+                    for (int i = 0; i < accepted; i++) begin
+                        if (dut.imem[i] !== expected_image[i])
+                            $fatal(1, "Bad image at %0d, expected %h got %h",
+                                   i, expected_image[i], dut.imem[i]);
+                    end
+                    accepted = 0;
+                end
+            end
             $display("EDGE %0d %h %h %h %h %h %h %h %h %h %h %h %h %h %h %h %h %h %h %h %h %h",
                      n, pre_load_ready, pre_tx_ready, pre_rx_valid, pre_rx_data, pre_input,
                      image_valid, image_words, fault, tx_level, rx_level, pc, halted,

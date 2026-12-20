@@ -44,6 +44,15 @@ class Edge(NamedTuple):
     instruction: int
 
 
+def reserved(word):
+    """The RTL holds state on an unsupported decode. The assembler rejects it."""
+    op, sub = word >> 12, (word >> 8) & 15
+    return (op > 8 or (op == 0 and sub >= 4)
+            or (op == 2 and ((word >> 4) & 15) > 10)
+            or (op == 6 and (word & 0xc0) != 0)
+            or (op == 7 and sub >= 12))
+
+
 class Engine:
     def __init__(self, depth):
         self.depth = depth
@@ -115,7 +124,7 @@ class Engine:
                     self.events["full"] += 1
             elif not inside:
                 cpu.halted = True
-            elif executing:
+            elif executing and not reserved(word):
                 cpu.step()
             cpu.pc &= 0xff
             # An ingress transfer is visible to PULL on the following edge.

@@ -16,7 +16,8 @@ def check(ok, why):
 
 
 class Bench:
-    def __init__(self, folder, depth, seed):
+    def __init__(self, folder, depth, seed, *, coverage=False):
+        self.coverage = coverage
         self.folder = folder
         self.depth = depth
         self.rng = random.Random(seed)
@@ -69,6 +70,8 @@ class Bench:
         stimulus.write_text(str(len(self.stimulus)) + "\n" + "".join(
             " ".join(f"{x:x}" for x in drive) + "\n" for drive in self.stimulus))
         cmd = [str(self.folder / "Vtb_protocol_engine"), f"+vectors={stimulus}"]
+        if self.coverage:
+            cmd.append(f"+verilator+coverage+file+{path}.dat")
         if wave:
             cmd.append(f"+wave={path}.vcd")
         result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,

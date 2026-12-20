@@ -62,3 +62,5 @@ formal:
 
 formal-prove formal-cover formal-faults:
 	bash verification/formal/run.sh $(@:formal-%=%)
+
+include verification/coverage/coverage.mk

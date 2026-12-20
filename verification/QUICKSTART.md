@@ -116,3 +116,7 @@ The optional build uses UVM_NO_DPI and allows nonfatal library warnings. The UVM
 ## Formal verification
 
 Run `make -f verification/rtl.mk formal` for FIFO, CPU and integrated loader safety proofs, cover traces and three fault injections. See [Formal verification](formal/README.md) for setup, assumptions, scope and waveform commands.
+
+## RTL code coverage
+
+Run `make -f verification/rtl.mk coverage` to replay the integrated depth-four engine workloads under Verilator coverage. Open `obj_dir/rtl_coverage/report/rtl_coverage.html` for the results. See [RTL coverage](coverage/README.md) for per-suite metrics, new tests and scope.
