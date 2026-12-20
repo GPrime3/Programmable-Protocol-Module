@@ -1,0 +1,331 @@
+"""Host-level regression with port-only stimulus, per-edge comparison and pin checks."""
+import argparse
+from pathlib import Path
+import random
+import subprocess
+import sys
+
+from .engine_model import Drive, Edge, Engine
+from .run_regression import PROGRAMS, assemble_image, State
+from .protocol_checks import InputDriver, check_i2c
+
+
+def check(ok, why):
+    if not ok:
+        raise ValueError(why)
+
+
+class Bench:
+    def __init__(self, folder, depth, seed):
+        self.folder = folder
+        self.depth = depth
+        self.rng = random.Random(seed)
+        self.ref = Engine(depth)
+        self.stimulus, self.expected = [], []
+        self.tick(reset=1, run=0)
+        self.tick(reset=1, run=0)
+
+    def tick(self, **pins):
+        drive = Drive(**pins)
+        expected = self.ref.clock(drive)
+        self.stimulus.append(drive)
+        self.expected.append(expected)
+        return expected
+
+    def load(self, program):
+        if isinstance(program, str):
+            image = self.folder / f"{program}.hex"
+            assemble_image(PROGRAMS / f"{program}.asm", image)
+            words = [int(w, 16) for w in image.read_text().splitlines()]
+        else:
+            words = program
+        for i, word in enumerate(words):
+            e = self.tick(run=0, load_valid=1, load_data=word, load_last=int(i+1 == len(words)))
+            check(e.load_ready and e.words == i+1, "Load handshake failed")
+        check(e.image_valid and not e.fault, "Image was not committed")
+
+    def stream(self, words, count, *, invert=0, stop=True, block=0, randomize=False):
+        """Emit legal ready/valid traffic. A pending producer must never change its word."""
+        sent = received = pending = 0
+        for cycle in range(50000):
+            if sent < len(words) and (not randomize or self.rng.randrange(4)):
+                pending = 1
+            ready = cycle >= block and (not randomize or self.rng.randrange(5) == 0)
+            e = self.tick(tx_valid=pending, tx_data=words[sent] if pending else 0,
+                          rx_ready=int(ready), fixture=invert)
+            if pending and e.tx_ready:
+                sent += 1
+                pending = 0
+            if ready and e.rx_valid:
+                received += 1
+            check(not e.fault, "Engine fault while streaming")
+            if sent == len(words) and received == count and (e.halted or not stop):
+                return
+        raise ValueError(f"Host timeout after sending {sent}, receiving {received}")
+
+    def simulate(self, name, wave):
+        path = self.folder / name
+        stimulus = path.with_suffix(".stim")
+        stimulus.write_text(str(len(self.stimulus)) + "\n" + "".join(
+            " ".join(f"{x:x}" for x in drive) + "\n" for drive in self.stimulus))
+        cmd = [str(self.folder / "Vtb_protocol_engine"), f"+vectors={stimulus}"]
+        if wave:
+            cmd.append(f"+wave={path}.vcd")
+        result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                timeout=45, text=True)
+        path.with_suffix(".log").write_text(result.stdout)
+        rows = []
+        for line in result.stdout.splitlines():
+            if not line.startswith("EDGE "):
+                continue
+            _, index, *values = line.split()
+            n = len(rows)
+            check(n < len(self.expected) and int(index) == n, "Trace misalignment")
+            check(len(values) == len(Edge._fields), f"Invalid trace record: {line}")
+            obs = Edge(*(int(v, 16) for v in values))
+            for field, want, got in zip(Edge._fields, self.expected[n], obs):
+                if want != got:
+                    raise ValueError(f"edge {n} {field} expected 0x{want:X}, got 0x{got:X}, "
+                                     f"drive={self.stimulus[n]}. See {path}.log")
+            rows.append(obs)
+        check(result.returncode == 0 and len(rows) == len(self.expected) and
+              "ENGINE_DONE" in result.stdout.splitlines(), "Incomplete simulation\n" + result.stdout[-800:])
+        self.rows = rows
+        self.received = [row.rx_data for d, row in zip(self.stimulus, rows) if d.rx_ready and row.rx_valid]
+        self.sent = [d.tx_data for d, row in zip(self.stimulus, rows) if d.tx_valid and row.tx_ready]
+        return rows
+
+
+def registers(b, wave):
+    words = [0x00000000, 0x89abcdef, 0xffffffff, 0x80000001]
+    b.load("host_registers")
+    for _ in range(5):
+        b.tick()
+    b.stream(words, 4, block=20)
+    for _ in range(4):
+        b.tick(rx_ready=1)
+    rows = b.simulate("registers", wave)
+    check(b.sent == words and b.received == words[::-1], "Wrong register routing or order")
+    check(rows[-1].halted and rows[-1].z and not rows[-1].rx_level, "HALT or flag error")
+    return "32-bit transfers through R0-R3, flags preserved, RX drains after HALT"
+
+
+def echo(b, wave):
+    data = [b.rng.getrandbits(32) for _ in range(256)]
+    b.load("host_echo")
+    for _ in range(9):
+        b.tick()
+    b.stream(data, len(data), stop=False, block=64, randomize=True)
+    for _ in range(5):
+        b.tick(rx_ready=1)
+    rows = b.simulate("echo", wave)
+    check(b.sent == data == b.received, "Lost, duplicated or reordered data")
+    ev = b.ref.events
+    check(ev["empty"] and ev["full"] and ev["replace_tx"] and ev["replace_rx"],
+          f"Missing boundary coverage: {ev}")
+    check(rows[-1].tx_level == rows[-1].rx_level == 0, "Residual words")
+    return f"256 words in order, stalls PULL={ev['empty']} PUSH={ev['full']}, both full replacements"
+
+
+def push(b, wave):
+    b.load("host_push")
+    for _ in range(3*b.depth + 15):
+        b.tick()
+    for _ in range(4*b.depth + 25):
+        b.tick(rx_ready=1)
+    rows = b.simulate("push", wave)
+    check(b.received == list(range(len(b.received))) and len(b.received) > b.depth,
+          "Unexpected or missing counter values")
+    check(max(r.rx_level for r in rows) == b.depth and b.ref.events["full"] >= 10, "No full stall")
+    return "counter held at full RX and resumed without gaps"
+
+
+def restart(b, wave):
+    b.load("host_echo")
+    for i in range(2*b.depth+1):
+        for _ in range(16):
+            if b.tick(tx_valid=1, tx_data=0xcafe0000+i).tx_ready:
+                break
+        else:
+            raise ValueError("Could not fill both queues")
+    for _ in range(4):
+        b.tick()
+    mark = len(b.stimulus)
+    b.tick(run=0)
+    b.stream([0x12345678], 1, stop=False)
+    b.tick(reset=1, run=1, tx_valid=1, tx_data=99)
+    b.tick()
+    b.load([0x0200])
+    b.tick()
+    rows = b.simulate("restart", wave)
+    check(rows[mark-1].rx_level == rows[mark-1].tx_level == b.depth, "Both queues must be full")
+    check(rows[mark].image_valid and rows[mark].tx_level == rows[mark].rx_level == 0, "Bad stop")
+    check(b.received == [0x12345678] and rows[-1].halted and not rows[-3].image_valid,
+          "Stale word or firmware after reset")
+    return "stop flushes data, restart retains firmware, reset invalidates firmware"
+
+
+def loader(b, wave):
+    b.tick(run=0, load_valid=1, load_data=0x1015)
+    b.tick(run=0)
+    # Running an incomplete image cannot execute or accept a programming beat.
+    b.tick(run=1, load_valid=1, load_data=0x1000, load_last=1)
+    b.tick(run=0, load_valid=1, load_data=0x0200, load_last=1)
+    b.tick(run=1, load_valid=1, load_data=0x1042, load_last=1)
+    b.tick()
+    b.tick(run=0)
+    b.tick()
+    b.tick()
+    b.load([0x7001])  # Address 1 belonged to the previous, longer program.
+    b.tick()
+    b.tick()
+    b.load([0x0200])
+    b.tick()
+    rows = b.simulate("loader", wave)
+    check(rows[4].pc == 0 and not rows[4].image_valid and not rows[4].load_ready, "Incomplete load")
+    check(rows[7].halted and rows[10].r0 == 21 and not rows[6].load_ready, "Live write succeeded")
+    check(rows[-3].fault and rows[-3].halted and not rows[-3].gpio_oe, "Missing range fault")
+    check(rows[-1].halted and not rows[-1].fault, "Failed to recover")
+    return "partial load, live write rejection, shorter image, bounds fault and recovery"
+
+
+def capacity(b, wave):
+    b.load([0x70ff] + [0]*254 + [0x0200])
+    b.tick()
+    b.tick()
+    last = len(b.stimulus)-1
+    for _ in range(256):
+        b.tick(run=0, load_valid=1)
+    b.tick(run=0, load_valid=1, load_data=0x0200, load_last=1)
+    b.tick()
+    b.tick(reset=1, run=0)
+    b.load([0x0200])
+    b.tick()
+    rows = b.simulate("capacity", wave)
+    check(rows[last].words == 256 and rows[last].pc == 255 and rows[last].halted, "Address 255")
+    check(rows[-5].fault and not rows[-5].load_ready and not rows[-4].image_valid, "Load overflow")
+    check(rows[-1].halted and not rows[-1].fault, "Reset recovery")
+    return "address 255 executed, overlong image rejected until reset"
+
+
+def spi(b, wave):
+    payload = [0xa5, 0x00, 0xff, 0x53, 0x81, 0x42, 0x7e, 0x18]
+    b.load("host_spi")
+    b.stream(payload+[256], len(payload), invert=1, block=1030)
+    for _ in range(3):
+        b.tick(rx_ready=1, fixture=1)
+    rows = b.simulate("spi", wave)
+    frames, edges, bits = [], [], []
+    prev = rows[0]
+    for cycle, row in enumerate(rows[1:], 1):
+        selected = (row.gpio_oe & 2) and not (row.gpio_out & 2)
+        changed = row.gpio_out ^ prev.gpio_out
+        if selected:
+            check(row.gpio_oe == 0x83, "Incorrect SPI direction")
+        if changed & 1:
+            check(selected and not (prev.gpio_out & 2), "Clock outside CS")
+            edges.append(cycle)
+            if row.gpio_out & 1:
+                bits.append(row.gpio_out >> 7)
+        if (row.gpio_out | prev.gpio_out) & 1:
+            check(not (changed & 0x80), "MOSI changed during high clock")
+        if changed & 2 and row.gpio_out & 2 and row.gpio_oe:
+            check(len(edges) == 16 and len(bits) == 8, "Wrong SCLK count")
+            check(all(v-u == 10 for u, v in zip(edges, edges[1:])), "Stretched SPI clock")
+            frames.append(sum(bit << (7-k) for k, bit in enumerate(bits)))
+            edges, bits = [], []
+        prev = row
+    check(frames == payload and b.received == [x ^ 255 for x in payload], "Bad SPI data")
+    check(rows[-1].halted and rows[-1].gpio_out & 3 == 2, "SPI did not finish idle")
+    return "8 full-duplex bytes, 20 clocks/bit, MISO = inverted MOSI"
+
+
+def uart(b, wave):
+    payload = [0x53, 0x00, 0xff]
+    b.load("host_uart")
+    b.stream(payload+[256], 0)
+    rows = b.simulate("uart", wave)
+    check_uart(rows, payload)
+    return "3 host-selected UART frames, 868 cycles/bit"
+
+
+def check_uart(rows, payload):
+    levels = [r.gpio_out & 1 for r in rows]
+    cursor = 1
+    for value in payload:
+        start = next((i for i in range(cursor, len(rows)) if levels[i-1] and not levels[i]), None)
+        check(start is not None, "No UART start")
+        frame = [0] + [(value >> i) & 1 for i in range(8)] + [1]
+        cursor = start + 8680
+        check(levels[start:cursor] == [bit for bit in frame for _ in range(868)], "UART timing")
+        check(all(r.gpio_oe & 1 for r in rows[start:cursor]), "UART TX released")
+    check(all(levels[cursor:]) and rows[-1].halted, "UART final idle")
+
+
+def swap(b, wave):
+    # Run the same I2C firmware twice, then load UART without asserting reset.
+    b.load("host_i2c")
+    segments = []
+    for name in ("i2c_stretch", "i2c_nack"):
+        b.tick(run=0)
+        drive = InputDriver(name)
+        start = len(b.stimulus)
+        for i in range(12000):
+            oe = b.ref.cpu.gpio_oe
+            external = drive.sample(i+1, oe) | (oe & 3)
+            row = b.tick(pins=external, fixture=2, rx_ready=1, tx_valid=int(i == 0), tx_data=0xa5)
+            if row.halted:
+                break
+        check(row.halted and not row.fault, "I2C timeout or trap")
+        segments.append((name, start, len(b.stimulus)))
+    b.load("host_uart")
+    first_tx = len(b.stimulus)
+    b.stream([0x53, 0x100], 0)
+    rows = b.simulate("swap", wave)
+    check(b.sent == [0xa5, 0xa5, 0x53, 0x100] and b.received == [0, 2], "Bad ACK or NACK feedback")
+    for name, start, end in segments:
+        # Convert fetched word and committed state to the core pin monitor format.
+        trace = []
+        for i in range(start, end):
+            r, prev = rows[i], rows[i-1]
+            trace.append(State(i-start+1, prev.pc, prev.instruction, r.pc, r.r0, r.r1,
+                               r.r2, r.r3, r.z, r.gpio_out, r.gpio_oe, r.halted, r.wait, r.gpio_in))
+        check_i2c(name, trace)
+    check_uart(rows[first_tx:], [0x53])
+    return "I2C stretch/ACK and NACK, then UART without a global reset"
+
+
+TESTS = {f.__name__: f for f in (loader, capacity, registers, push, echo, restart, spi, uart, swap)}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--depth", type=int, default=4)
+    parser.add_argument("--seed", type=int, default=314159)
+    parser.add_argument("--case", choices=TESTS)
+    parser.add_argument("--wave", action="store_true")
+    args = parser.parse_args()
+    folder = Path(f"obj_dir/engine_{args.depth}")
+    tests = [args.case] if args.case else TESTS
+    print(f"Host integration | FIFO depth {args.depth} | seed {args.seed}", flush=True)
+    total = 0
+    for name in tests:
+        bench = Bench(folder, args.depth, args.seed)
+        try:
+            report = TESTS[name](bench, args.wave)
+        except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
+            print(f"[FAIL] {name} {exc}", file=sys.stderr)
+            return 1
+        print(f"[PASS] {name:<10} {report}")
+        if args.wave and name in ("spi", "swap", "uart"):
+            print("Host TX", " ".join(f"0x{x:02X}" for x in bench.sent))
+            print("Host RX", " ".join(f"0x{x:02X}" for x in bench.received) or "(none)")
+        total += len(bench.rows)
+    print(f"PASS: {len(tests)} engine tests, {total} clock edges checked")
+    if args.wave:
+        print(f"Waveforms saved in {folder}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

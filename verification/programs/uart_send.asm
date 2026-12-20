@@ -1,0 +1,17 @@
+; GPIO0 TX. 8N1, 868 clocks per bit, LSB first.
+LDI R0, 0x53
+LDI R1, 8
+SET 0x01
+DIR 0x01, OUT
+WAIT 868
+CLR 0x01
+WAIT 867
+tx_bit:
+OUT R0, 0x01
+RSHIFT R0, 1
+DEC R1
+WAIT 864
+BNZ tx_bit
+SET 0x01
+WAIT 867
+HALT

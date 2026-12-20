@@ -1,0 +1,5 @@
+# A fabric-only estimate. No board, package pin, timing or Fmax claims.
+read_verilog -sv rtl/protocol_cpu.sv rtl/word_fifo.sv rtl/protocol_engine.sv
+synth_xilinx -family xc7 -top protocol_engine -noiopad -noclkbuf
+check -assert
+stat -tech xilinx

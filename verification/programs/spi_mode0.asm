@@ -1,0 +1,19 @@
+; GPIO0=SCLK, GPIO1=active-low CS, GPIO7=MOSI. 20 clocks per bit.
+LDI R0, 0xA5
+LDI R1, 8
+SET 0x02
+DIR 0x83, OUT
+WAIT 5
+CLR 0x02
+spi_bit:
+OUT R0, 0x80
+WAIT 5
+SET 0x01
+WAIT 9
+CLR 0x01
+LSHIFT R0, 1
+DEC R1
+BNZ spi_bit
+WAIT 6
+SET 0x02
+HALT

@@ -1,0 +1,5 @@
+; ALU ADD regression
+LDI R0, 5
+LDI R1, 3
+ADD R0, R1
+HALT

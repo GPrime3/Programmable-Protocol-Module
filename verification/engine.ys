@@ -1,0 +1,4 @@
+read_verilog -sv rtl/protocol_cpu.sv rtl/word_fifo.sv rtl/protocol_engine.sv
+synth -top protocol_engine
+check -assert
+stat

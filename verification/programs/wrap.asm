@@ -1,0 +1,26 @@
+; Starting at 2^9, 22 doublings reach bit 31. Doubling once more wraps to zero.
+LDI R0, 512
+ADD R0, R0
+ADD R0, R0
+ADD R0, R0
+ADD R0, R0
+ADD R0, R0
+ADD R0, R0
+ADD R0, R0
+ADD R0, R0
+ADD R0, R0
+ADD R0, R0
+ADD R0, R0
+ADD R0, R0
+ADD R0, R0
+ADD R0, R0
+ADD R0, R0
+ADD R0, R0
+ADD R0, R0
+ADD R0, R0
+ADD R0, R0
+ADD R0, R0
+ADD R0, R0
+ADD R0, R0
+ADD R0, R0
+HALT
