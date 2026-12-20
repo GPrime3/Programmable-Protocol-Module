@@ -100,6 +100,8 @@ These are operand selection and flag bins. They do not measure all possible 32-b
 
 ## Optional UVM tests
 
+For the full engine, see [System-level UVM verification](uvm/ENGINE_UVM.md). The commands below target the standalone CPU.
+
 ```bash
 bash verification/uvm/run_isolated.sh uvm-alu
 bash verification/uvm/run_isolated.sh uvm-add
@@ -107,6 +109,6 @@ bash verification/uvm/run_isolated.sh uvm-add
 
 The launcher needs Python 3.11+ with venv, compatible Linux wheels, a C++20 compiler and internet on the first run. It caches the Verilator 5.54.0 and uvmls 0.1.1 wheels in an isolated user environment for their simulator binary and bundled UVM 1.2 SV sources. The system Verilator stays unchanged. To use your own installation, set UVM_SRC to the directory containing uvm_pkg.sv and use `make -f verification/rtl.mk uvm-alu UVM_VERILATOR=/path/to/verilator`.
 
-The existing add_test checks 49 observations. The extended alu_test reuses the driver and monitor for all 11 functions. It requires 609 observations and all 248 operand bins, with no UVM errors or fatals. The driver streams instructions directly, allowing two 8-bit PC wraps. This test bypasses instruction memory. The scoreboard predicts from the observed words and checks all registers, PC, Z and HALT. The UVM suite uses directed sequences. The seeded random generator is in Python.
+The existing add_test checks 49 observations. The extended alu_test reuses the driver and monitor for all 11 functions. It requires 609 observations and all 248 operand bins, with no UVM errors or fatals. The driver streams instructions directly, allowing two 8-bit PC wraps. This test bypasses instruction memory. The scoreboard predicts from the observed words and checks all registers, PC, Z and HALT. These standalone UVM tests use directed sequences. The standalone seeded ALU generator is in Python.
 
 The optional build uses UVM_NO_DPI and allows nonfatal library warnings. The UVM macros can produce width warnings, and the UVM library can warn about an unsigned comparison. The normal regression retains strict lint. See `obj_dir/uvm_add/alu.log` and `obj_dir/uvm_add/run.log`.
