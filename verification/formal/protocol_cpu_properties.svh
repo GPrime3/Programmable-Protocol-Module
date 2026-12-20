@@ -1,3 +1,6 @@
+`ifdef VERIFY_ISA
+    `include "protocol_isa_properties.svh"
+`else
 // Standalone CPU. The environment supplies a combinational read from program
 // memory. A held address must return the same instruction until reset.
 // Different addresses, pins and both HOST handshake partners remain symbolic.
@@ -106,3 +109,4 @@ for (genvar f_r=0; f_r<4; f_r=f_r+1) begin: f_input_registers
             else assert($stable(f_value));
         end
 end
+`endif

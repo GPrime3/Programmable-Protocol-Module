@@ -9,7 +9,7 @@ import tempfile
 
 CFG = Path("verification/formal/engine.sby")
 OUT = Path("obj_dir/formal")
-COVERS = {"fifo1": 4, "fifo3": 4, "fifo4": 4, "cpu": 12, "loader": 10}
+COVERS = {"fifo1": 4, "fifo3": 4, "fifo4": 4, "cpu": 12, "isa": 37, "loader": 10}
 # Test name, proof block, source module, old and new RTL, allowed failures.
 MUTATIONS = [
     ("fifo4", "fifo4", "word_fifo", "out_valid ? storage[head]", "out_valid ? (storage[head] ^ 32'd1)",
@@ -25,6 +25,26 @@ MUTATIONS = [
      "fault ? 8'd0 : core_oe", ("if (f_bad_pc) assert(gpio_oe==0)",)),
     ("in_flag", "cpu", "protocol_cpu", "z_flag <= (masked_input == 8'd0);",
      "z_flag <= z_flag;", ("assert(z_flag == ($past(f_sample) == 0))",)),
+    ("ldi_sign", "isa", "protocol_cpu", "{22'd0, instruction[9:0]}",
+     "{{22{instruction[9]}}, instruction[9:0]}", ("assert(current == $past(expected))",)),
+    ("add_width", "isa", "protocol_cpu", "alu_result = lhs + rhs;",
+     "alu_result = (lhs + rhs) & 32'h7fffffff;", ("assert(current == $past(expected))",)),
+    ("signed_shift", "isa", "protocol_cpu", "lhs >> instruction[3:0]",
+     "$signed(lhs) >>> instruction[3:0]", ("assert(current == $past(expected))",)),
+    ("cmp_write", "isa", "protocol_cpu", "if (alu_func != ALU_CMP) registers[rd]",
+     "registers[rd]", ("assert(current == $past(expected))",)),
+    ("alu_flag", "isa", "protocol_cpu", "alu_result == 32'd0",
+     "alu_result[0] == 1'b0", ("assert(z_flag == $past(s_z))",)),
+    ("out_mask", "isa", "protocol_cpu", "(gpio_out & ~mask) | (registers[io_reg][7:0] & mask)",
+     "(registers[io_reg][7:0] & mask)", ("assert(gpio_out == $past(s_out))",)),
+    ("dir_mask", "isa", "protocol_cpu", "instruction[9] ? gpio_oe | mask",
+     "instruction[9] ? mask", ("assert(gpio_oe == $past(s_oe))",)),
+    ("bz_invert", "isa", "protocol_cpu", "BR_BZ:  pc <= z_flag ?",
+     "BR_BZ:  pc <= !z_flag ?", ("assert(pc == $past(s_pc))",)),
+    ("halt_padding", "isa", "protocol_cpu", "SYS_HALT: halted <= 1'b1;",
+     "SYS_HALT: halted <= (instruction[8:0] == 0);", ("assert(halted == $past(s_halt))",)),
+    ("reserved_sys", "isa", "protocol_cpu", "SYS_NOP:  pc <=",
+     "SYS_NOP, 3'd2: pc <=", ("assert(pc == $past(s_pc))",)),
 ]
 
 
@@ -91,7 +111,7 @@ def negative(cmd, case, cwd):
     original = src.read_text()
     if original.count(old) != 1:
         raise RuntimeError(f"{name}: mutation pattern changed")
-    prop = module + "_properties.svh"
+    prop = ("protocol_isa" if block == "isa" else module) + "_properties.svh"
     lines = (cwd / CFG.parent / prop).read_text().splitlines()
     allowed = []
     for pattern in expected:
@@ -101,7 +121,7 @@ def negative(cmd, case, cwd):
         allowed.append(f"{prop}:{hits[0]}")
     src.write_text(original.replace(old, new))
     try:
-        folder, rc, status = run_task(cmd, block + "_prove", name, cwd)
+        folder, rc, status = run_task(cmd, block + "_fault", name, cwd)
     finally:
         src.write_text(original)
     log = (folder / "console.log").read_text()
@@ -133,13 +153,10 @@ def main():
         for mode in ("prove", "cover"):
             for block in COVERS:
                 baseline = (args.suite == "faults" and mode == "prove"
-                            and block in ("fifo4", "cpu", "loader"))
+                            and any(case[1] == block for case in MUTATIONS))
                 if args.suite in ("all", mode, block) or baseline:
                     results.append(check(cmd, block, mode, cwd))
         if args.suite in ("all", "faults"):
-            config = CFG.read_text().replace("prove: mode prove", "prove: mode bmc")
-            config = config.replace("prove: depth 3", "prove: depth 6")
-            (cwd / CFG).write_text(config)
             for case in MUTATIONS:
                 results.append(negative(cmd, case, cwd))
     report.write_text(json.dumps(results, indent=2) + "\n")

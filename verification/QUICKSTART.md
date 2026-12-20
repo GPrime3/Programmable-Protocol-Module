@@ -115,7 +115,7 @@ The optional build uses UVM_NO_DPI and allows nonfatal library warnings. The UVM
 
 ## Formal verification
 
-Run `make -f verification/rtl.mk formal` for FIFO, CPU and integrated loader safety proofs, cover traces and five fault injections. See [Formal verification](formal/README.md) for setup, assumptions, scope and waveform commands.
+Run `bash verification/formal/run.sh isa` for the standalone instruction proof and its 37 witness goals. Run `make -f verification/rtl.mk formal` for the complete FIFO, CPU, ISA and loader checks, including 15 injected faults. See [Formal verification](formal/README.md) for setup, assumptions, scope and waveform commands.
 
 ## RTL code coverage
 

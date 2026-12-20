@@ -2,23 +2,31 @@
 fifo1_prove fifo prove d1
 fifo3_prove fifo prove d3
 fifo4_prove fifo prove d4
+fifo4_fault fifo fault d4
 fifo1_cover fifo cover d1
 fifo3_cover fifo cover d3
 fifo4_cover fifo cover d4
 cpu_prove cpu prove
+cpu_fault cpu fault
 cpu_cover cpu cover
+isa_prove isa prove
+isa_cover isa cover reachable mapmem
+isa_fault isa fault reachable mapmem
 loader_prove loader prove
-loader_cover loader cover
+loader_fault loader fault
+loader_cover loader cover mapmem
 
 [options]
 prove: mode prove
 prove: depth 3
 cover: mode cover
 cover: depth 14
+fault: mode bmc
+fault: depth 6
 
 [engines]
-loader_cover: smtbmc --nomem --unroll z3
-~loader_cover: smtbmc --unroll z3
+mapmem: smtbmc --nomem --unroll z3
+~mapmem: smtbmc --unroll z3
 
 [script]
 fifo: read_verilog -sv -formal -DVERIFY_FIFO word_fifo.sv
@@ -28,6 +36,9 @@ d4: chparam -set DEPTH 4 word_fifo
 fifo: prep -top word_fifo
 cpu: read_verilog -sv -formal -DVERIFY_CPU protocol_cpu.sv
 cpu: prep -top protocol_cpu
+isa_prove: read_verilog -sv -formal -DVERIFY_CPU -DVERIFY_ISA protocol_cpu.sv
+reachable: read_verilog -sv -formal -DVERIFY_CPU -DVERIFY_ISA -DISA_REACHABLE protocol_cpu.sv
+isa: prep -top protocol_cpu
 loader: read_verilog -sv -formal -DVERIFY_LOADER word_fifo.sv protocol_cpu.sv protocol_engine.sv
 loader: prep -top protocol_engine
 
@@ -36,6 +47,9 @@ fifo: rtl/word_fifo.sv
 fifo: verification/formal/word_fifo_properties.svh
 cpu: rtl/protocol_cpu.sv
 cpu: verification/formal/protocol_cpu_properties.svh
+isa: rtl/protocol_cpu.sv
+isa: verification/formal/protocol_cpu_properties.svh
+isa: verification/formal/protocol_isa_properties.svh
 loader: rtl/word_fifo.sv
 loader: rtl/protocol_cpu.sv
 loader: rtl/protocol_engine.sv
