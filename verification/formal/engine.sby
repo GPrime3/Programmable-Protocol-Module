@@ -1,0 +1,43 @@
+[tasks]
+fifo1_prove fifo prove d1
+fifo3_prove fifo prove d3
+fifo4_prove fifo prove d4
+fifo1_cover fifo cover d1
+fifo3_cover fifo cover d3
+fifo4_cover fifo cover d4
+cpu_prove cpu prove
+cpu_cover cpu cover
+loader_prove loader prove
+loader_cover loader cover
+
+[options]
+prove: mode prove
+prove: depth 3
+cover: mode cover
+cover: depth 14
+
+[engines]
+loader_cover: smtbmc --nomem --unroll z3
+~loader_cover: smtbmc --unroll z3
+
+[script]
+fifo: read_verilog -sv -formal -DVERIFY_FIFO word_fifo.sv
+d1: chparam -set DEPTH 1 word_fifo
+d3: chparam -set DEPTH 3 word_fifo
+d4: chparam -set DEPTH 4 word_fifo
+fifo: prep -top word_fifo
+cpu: read_verilog -sv -formal -DVERIFY_CPU protocol_cpu.sv
+cpu: prep -top protocol_cpu
+loader: read_verilog -sv -formal -DVERIFY_LOADER word_fifo.sv protocol_cpu.sv protocol_engine.sv
+loader: prep -top protocol_engine
+
+[files]
+fifo: rtl/word_fifo.sv
+fifo: verification/formal/word_fifo_properties.svh
+cpu: rtl/protocol_cpu.sv
+cpu: verification/formal/protocol_cpu_properties.svh
+loader: rtl/word_fifo.sv
+loader: rtl/protocol_cpu.sv
+loader: rtl/protocol_engine.sv
+loader: verification/formal/protocol_engine_properties.svh
+loader: verification/formal/ring_invariants.svh

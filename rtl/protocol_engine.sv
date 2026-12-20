@@ -89,4 +89,8 @@ module protocol_engine #(
         .pull_valid(pull_valid), .pull_ready(pull_ready), .pull_data(pull_data),
         .push_valid(push_valid), .push_ready(push_ready), .push_data(push_data)
     );
+
+`ifdef VERIFY_LOADER
+    `include "protocol_engine_properties.svh"
+`endif
 endmodule

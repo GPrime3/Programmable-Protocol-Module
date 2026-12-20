@@ -112,3 +112,7 @@ The launcher needs Python 3.11+ with venv, compatible Linux wheels, a C++20 comp
 The existing add_test checks 49 observations. The extended alu_test reuses the driver and monitor for all 11 functions. It requires 609 observations and all 248 operand bins, with no UVM errors or fatals. The driver streams instructions directly, allowing two 8-bit PC wraps. This test bypasses instruction memory. The scoreboard predicts from the observed words and checks all registers, PC, Z and HALT. These standalone UVM tests use directed sequences. The standalone seeded ALU generator is in Python.
 
 The optional build uses UVM_NO_DPI and allows nonfatal library warnings. The UVM macros can produce width warnings, and the UVM library can warn about an unsigned comparison. The normal regression retains strict lint. See `obj_dir/uvm_add/alu.log` and `obj_dir/uvm_add/run.log`.
+
+## Formal verification
+
+Run `make -f verification/rtl.mk formal` for FIFO, CPU and integrated loader safety proofs, cover traces and three fault injections. See [Formal verification](formal/README.md) for setup, assumptions, scope and waveform commands.

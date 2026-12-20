@@ -54,3 +54,11 @@ faults: regression
 	$(PYTHON) -m verification.fault_checks
 
 include verification/engine.mk
+
+# Separate from full-check. The first formal run installs isolated tools.
+.PHONY: formal formal-prove formal-cover formal-faults
+formal:
+	bash verification/formal/run.sh all
+
+formal-prove formal-cover formal-faults:
+	bash verification/formal/run.sh $(@:formal-%=%)
