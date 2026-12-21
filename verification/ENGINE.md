@@ -8,7 +8,7 @@ make -f verification/rtl.mk engine-wave DEMO=swap
 gtkwave obj_dir/engine_4/swap.vcd
 ```
 
-The default run checks 23 directed CPU tests, eight seeded programs and eleven integration tests. The final line for seed 314159 and FIFO depth four is `PASS: 11 engine tests, 61839 clock edges checked`. The host suite includes reset and image transfer edges. If the old assembler reports a missing I/O dispatcher, the existing image builder uses its I/O encoder directly.
+The default run checks 23 directed CPU tests, eight seeded programs and fourteen integration tests. The final line for seed 314159 and FIFO depth four is `PASS: 14 engine tests, 140632 clock edges checked`. The host suite includes reset and image transfer edges. If the old assembler reports a missing I/O dispatcher, the existing image builder uses its I/O encoder directly.
 
 ## Demo
 
@@ -41,14 +41,14 @@ If word 256 arrives without `load_last`, `fault` stays high until reset. A PC ou
 | PULL Rd | Host TX into CPU | Pop into Rd. Stall on empty. |
 | PUSH Rs | CPU into host RX | Enqueue Rs. Stall on full. |
 
-Both use opcode 8, direction in bit 11, the register in bits 10 through 9, and nine zero low bits. Neither changes Z. The core now exposes six additional ports. Standalone benches should tie `pull_valid`, `pull_data` and `push_ready` low and connect unused wires to `pull_ready`, `push_valid` and `push_data`. The packaged regression and UVM benches include those connections. The older manual bench is left untouched.
+Both use opcode 8, direction in bit 11, the register in bits 10 through 9, and nine zero low bits. Neither changes Z. The core now exposes six additional ports. Standalone benches should tie `pull_valid`, `pull_data` and `push_ready` low and connect unused wires to `pull_ready`, `push_valid` and `push_data`. The packaged regression and UVM benches include those connections.
 
 ## Verification and synthesis
 
 | Make target | Purpose |
 | --- | --- |
 | `check` | Original CPU regression and seeded ALU programs |
-| `engine` | Eleven host tests with the selected DEPTH and SEED |
+| `engine` | Fourteen host tests with the selected DEPTH and SEED |
 | `full-check` | Both suites and lint |
 | `engine-matrix` | Repeat all host tests with FIFO depths 1, 3 and 4 |
 | `engine-wave DEMO=echo` | Trace the 256-word randomized backpressure test |
@@ -62,3 +62,11 @@ The engine harness drives only external ports. The Python model reuses `cpu.py` 
 The default seed returned all 256 echo words in order, with both empty PULL and full PUSH stalls. Loader tests cover a partial image, a pending write held across stop until acceptance, a shorter replacement, out-of-bounds fetch, address 255, five blocked cycles after overflow and reset on the prospective 256th beat. Other tests cover all four registers, queue flush, counter backpressure, SPI, UART and I²C-to-UART replacement.
 
 Yosys 0.72 with the default four-word FIFOs reported no structural problems. The fabric-only XC7 estimate was 665 logic cells, 195 FDRE, 24 RAM64M and 12 RAM32M. The two memory primitive counts are separate from the logic cell estimate. These results do not establish achievable frequency or physical board operation. To use the tested WebAssembly build, pass `YOSYS=yowasp-yosys` to either synthesis target. The output logs are in `obj_dir`.
+
+## Release checks
+
+- `make engine-wave DEMO=uart_rx` loads `host_uart_rx.asm` for a single 8N1 frame on GPIO0. Read two 32-bit RX words in order, the zero-extended byte and the stop sample (1 valid, 0 framing error). Drain before stopping. Restart for another frame. This example does not buffer continuous traffic. The Python-driven RTL tests cover reception at depths 1, 3 and 4. Engine UVM covers transmit.
+- `make engine-wave DEMO=i2c_late` stretches the ACK, NACK and STOP clock releases by 17, 31 and 1024 clocks respectively. The Python replay schedules target inputs using predicted OE. The SV fixture combines these inputs with actual DUT drive. Independent UVM pin feedback covers stretching during data only.
+- `make engine-wave DEMO=wait_recovery` checks stop and reset during both WAIT 4095 and a blocked WAITPIN. The initialized TX and RX queues must flush. Stop retains the image and reset requires a reload.
+
+The original examples in `firmware/` exercise the Python simulator. Use `verification/programs/` for cycle-checked RTL tests and host examples. Their timing and host conventions can differ.

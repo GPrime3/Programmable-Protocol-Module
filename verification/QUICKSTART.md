@@ -122,3 +122,9 @@ Run `bash verification/formal/run.sh isa` for the standalone instruction proof a
 ## RTL code coverage
 
 Run `make -f verification/rtl.mk coverage` to replay the integrated depth-four engine workloads under Verilator coverage. Open `obj_dir/rtl_coverage/report/rtl_coverage.html` for the results. See [RTL coverage](coverage/README.md) for per-suite metrics, new tests and scope.
+
+## Qualify a committed V1 candidate
+
+From a clean Git checkout on Linux or WSL, run `python3 verification/release.py`. Commit the patch first. The runner clones HEAD locally into temporary storage and never pushes. Set TMPDIR to a Linux filesystem with room for two UVM builds. Use Python 3.11+ with venv and pip, Git, Make, a C++20 compiler and Verilator for ordinary tests. The first run needs network access for the isolated UVM and formal tools. Synthesis uses the formal installation of YoWASP Yosys. The normal build and coverage have separate directories.
+
+By default the suites run sequentially. With enough RAM and CPU, `RELEASE_JOBS=2 UVM_JOBS=2 python3 verification/release.py` runs two suites concurrently. The runner saves logs under `obj_dir/release/`. Only a successful run prints `RELEASE_PASS` and creates a ZIP containing the tested commit, tree, checksums, logs, formal results and coverage report. Preserve that ZIP outside the build directory. A new commit requires a new run for evidence tied to that commit. An XC7 estimate does not establish board timing.
