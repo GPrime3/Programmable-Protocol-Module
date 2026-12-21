@@ -8,6 +8,7 @@ The engine test runs the actual `protocol_engine` top with four-entry TX and RX 
 bash verification/uvm/run_isolated.sh uvm-engine
 bash verification/uvm/run_isolated.sh uvm-engine-matrix
 bash verification/uvm/run_isolated.sh uvm-engine-faults
+bash verification/uvm/run_isolated.sh uvm-engine-wave
 ```
 
 The first command runs seed 314159. The matrix runs 314159, 42 and 271828 in separate simulator processes. To reproduce one run, use `SEED=42 bash verification/uvm/run_isolated.sh uvm-engine`. Use a nonzero positive seed. The fault target first requires a successful run with the original images.
@@ -30,11 +31,37 @@ The sequence checks NOP and HALT with nonzero padding and five unsupported decod
 | Decoder and control | All nine opcode classes, BZ and BNZ both taken and untaken, WAIT and WAITPIN held |
 | Host data | All four source and destination registers, both branch outcomes crossed with the four return registers |
 | FIFOs | Both levels 0 through 4, stalls on empty and full, same-edge replacement in both full queues, stop and reset with both queues full |
-| SPI mode 0 | Eight full-duplex bytes, 16 edges per select and 10 clocks per half period |
-| I²C | Two raw bytes, START, ninth-clock response and STOP. One ACK with a five-clock stretch and one NACK without stretching |
-| UART TX | Three 8N1 frames, each level checked over 868 clocks per bit |
+| SPI mode 0 | Ten complete full-duplex bytes, 16 edges per select and 10 clocks per half period |
+| I²C | Four complete raw bytes with START, ninth-clock response and STOP. Require stretched ACK, stretched NACK and unstretched NACK |
+| UART TX | Five complete 8N1 frames, each level checked over 868 clocks per bit |
+| Recovery | Six planned interruptions, each followed by a separately checked fresh frame. Partial frames never count toward completed traffic |
 
 Coverage gates use explicit SystemVerilog bit masks and counters. They measure these scenarios only. The test does not claim exhaustive ISA coverage, RTL code coverage, formal proof, board timing or full protocol compliance. UART RX and FIFO depth variation remain in the separate regressions.
+
+## Interrupt and restart a transfer
+
+The sequence exercises two controls for each protocol. A synchronous stop (`run=0, reset=0`) retains the firmware. Restart must work without another load. A synchronous reset (`run=1, reset=1`) invalidates it. Two subsequent run requests check that the engine stays inactive before reprogramming. Both paths must release all GPIO enables, clear the output latch, PC and queues, and prevent a transfer on the cancellation edge.
+
+| Protocol | Interruption point | First completed transaction after recovery |
+| --- | --- | --- |
+| SPI | CS active immediately after SCLK rise 3, one extra byte queued | New full-duplex frame and exactly one inverted response |
+| UART TX | Midway through data bit 2, one extra byte queued | New 8N1 frame, no host response |
+| I²C | Third low period, three cycles into target stretching | New START through STOP, one response. Stop recovery uses NACK with seven stretch cycles. Reset recovery uses ACK with two |
+
+Each cancelled byte is `0xA5`. SPI and UART also have `0xEE` waiting in TX. The first new payload is `0x53` after stop or `0x3C` after reset. The pin checker validates the observed phase before discarding incomplete state. An undeclared truncation still fails. I²C request data stays valid until accepted. The checker samples expected ACK and stretch with that handshake and compares them against the resolved pins. Verification metadata never reaches the RTL.
+
+Look for six `[ABORT]` and six `[RESUME]` events and `[RECOVERY] cancelled=3f recovered=3f` per seed. From bit 0 through bit 5 the two masks encode SPI stop/reset, UART stop/reset and I²C stop/reset. A recovery bit requires a complete frame and the expected reply count.
+
+The wave target records the actual UVM run. From the project root use
+
+```bash
+grep -E '\[(ABORT|RESUME)\] edge=' obj_dir/uvm_engine/seed_314159.log
+gtkwave obj_dir/uvm_engine/recovery_314159.vcd
+```
+
+Inspect `run`, `reset`, `pc`, `image_valid`, `tx_level`, `rx_level`, `gpio_oe`, `gpio_in` and `gpio_out` under `tb_uvm_engine.dut`. Log edges are one-based. Edge N occurs at 10N − 5 ns. The monitor records settled state 1 ns later.
+
+These tests verify local cancellation and subsequent execution with simulated peers. A released output is high impedance. The engine does not promise to finish an interrupted byte, issue an I²C STOP during reset or recover an external target that keeps holding the bus low.
 
 ## Demonstrate a failing test
 
@@ -46,7 +73,9 @@ Coverage gates use explicit SystemVerilog bit masks and counters. They measure t
 | UART | 8 | UART 8N1 slot data, timing or drive |
 | I²C | 5 | I2C START hold or SCL high time |
 
-The three `negative_*.log` files intentionally contain a UVM fatal report. Normal `seed_*.log` runs must have no errors or fatals. If firmware moves a WAIT, review the guarded instruction addresses in `engine_faults.py`.
+Three more runs keep firmware unchanged and perturb the test stimulus. An undeclared SPI stop must fail the idle check, a UART abort in the start bit must fail the phase check, and an inverted I²C target response must fail the ACK check. Only the matching first pin-checker error counts.
+
+The six `negative_*.log` files intentionally contain a UVM fatal report. Normal `seed_*.log` runs must have no warnings, errors or fatals. If firmware moves a WAIT, review the guarded instruction addresses in `engine_faults.py`.
 
 ## Recorded simulation results
 
@@ -54,9 +83,9 @@ Verilator 5.54.0, UVM 1.2, Z3 4.13.4 and FIFO depth 4. Each positive run passed 
 
 | Seed | Clock edges | Host TX accepted | Host RX consumed | Random plans |
 | ---: | ---: | ---: | ---: | ---: |
-| 314159 | 53,223 | 259 | 236 | 14 |
-| 42 | 53,220 | 264 | 241 | 14 |
-| 271828 | 53,253 | 270 | 247 | 14 |
-| Total | 159,696 | 793 | 724 | 42 |
+| 314159 | 107,761 | 279 | 240 | 14 |
+| 42 | 107,758 | 284 | 245 | 14 |
+| 271828 | 107,792 | 290 | 251 | 14 |
+| Total | 323,311 | 853 | 736 | 42 |
 
-Seed 314159 detected all three timing mutations. The extra baseline run for those mutations is excluded from the table. Counts can differ with another toolchain. The bundled UVM macros and library produce nonfatal width and unsigned-comparison warnings at compilation. The UVM report counts refer to simulation.
+Seed 314159 detected all three timing mutations and three recovery faults. The table counts each positive seed once. The 18 recovery cases are directed and are separate from the 42 randomized traffic plans. Counts can differ with another toolchain. The bundled UVM macros and library produce nonfatal width and unsigned-comparison warnings at compilation. The UVM report counts refer to simulation.

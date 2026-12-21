@@ -36,11 +36,13 @@ class engine_sequence extends uvm_sequence #(bus_cycle);
     endfunction
 
     task tick(bit run=1, bit reset=0, bit ld=0, insn_t w=0, bit final_word=0,
-              bit send=0, word_t value=0, bit take=0, bit [7:0] pins=0);
+              bit send=0, word_t value=0, bit take=0, bit [7:0] pins=0,
+              bit cancel_frame=0, bit expect_ack=0, bit [7:0] expect_stretch=0);
         bus_cycle item = new("edge");
         start_item(item);
         item.d = '{reset:reset,run:run,load_valid:ld,load_last:final_word,tx_valid:send,
-                   rx_ready:take,load_data:w,tx_data:value,pins:pins,fixture:fixture};
+                   rx_ready:take,load_data:w,tx_data:value,pins:pins,fixture:fixture,
+                   cancel_frame:cancel_frame,expect_ack:expect_ack,expect_stretch:expect_stretch};
         finish_item(item);
         last_cycle = item;
     endtask
@@ -179,9 +181,20 @@ class engine_sequence extends uvm_sequence #(bus_cycle);
         tick(0);
     endtask
 
-    task i2c_frame(bit ack, int stretch);
+    task cancel_transfer(bit global_reset);
+        bit declared = !(fixture==SPI && $test$plusargs("UNPLANNED_STOP"));
+        // Reset while run remains high separates it from the stop path.
+        // The I2C target is still holding SCL low on this edge.
+        tick(.run(global_reset),.reset(global_reset),.take(1),
+             .pins(fixture==I2C ? 8'h02 : 0),.cancel_frame(declared));
+        if (last_cycle.oe!=0 || last_cycle.delivered || last_cycle.halted)
+            `uvm_fatal("CANCEL","Engine did not release outputs and flush the transfer")
+    endtask
+
+    task i2c_frame(bit ack, int stretch, word_t data, bit interrupt_frame=0,
+                   bit global_reset=0, bit flip_ack=0);
         bit [7:0] external_pins;
-        bit was_low=0;
+        bit was_low=0, sent=0;
         int falls=0, held=0, received=0;
         tick(0);
         for (int i=0;i<12000;i++) begin
@@ -193,13 +206,84 @@ class engine_sequence extends uvm_sequence #(bus_cycle);
                 held++;
             end
             if (falls==9 && ack) external_pins[1]=0;
-            tick(.send(i==0),.value(p.payload & 32'hff),.take(1),.pins(external_pins));
+            if (falls==9 && flip_ack) external_pins[1]=!external_pins[1];
+            tick(.send(!sent),.value(data),.take(1),.pins(external_pins),
+                 .expect_ack(ack),.expect_stretch(stretch[7:0]));
+            if (last_cycle.accepted) sent=1;
             if (last_cycle.delivered) received++;
+            if (interrupt_frame && held==3) begin
+                if (!sent || received!=0) `uvm_fatal("I2C","Invalid interrupted transfer")
+                cancel_transfer(global_reset);
+                return;
+            end
             if (last_cycle.halted) break;
         end
-        if (!last_cycle.halted || received!=1 || held!=stretch)
+        if (interrupt_frame || !sent || !last_cycle.halted || received!=1 || held!=stretch)
             `uvm_fatal("I2C","Bus did not complete with the requested stretch and response")
         tick(0);
+    endtask
+
+    task send_word(word_t data);
+        repeat (12000) begin
+            tick(.send(1),.value(data));
+            if (last_cycle.accepted) return;
+        end
+        `uvm_fatal("TIMEOUT","Protocol TX never accepted")
+    endtask
+
+    task interrupt_serial(bit global_reset);
+        bit prior_high;
+        int rises=0;
+        send_word(32'ha5);
+        send_word(32'hee); // queued behind the aborted byte, must be discarded
+        repeat (200) begin
+            prior_high=last_cycle.gpio_out[0];
+            tick();
+            if (fixture==SPI && !prior_high && last_cycle.gpio_out[0]) begin
+                rises++;
+                if (rises==3) begin
+                    cancel_transfer(global_reset);
+                    return;
+                end
+            end
+            if (fixture==UART && prior_high && !last_cycle.gpio_out[0]) begin
+                // Stop halfway through data bit 2, or deliberately too early.
+                if (!$test$plusargs("EARLY_UART")) repeat (3*868+434) tick();
+                cancel_transfer(global_reset);
+                return;
+            end
+        end
+        `uvm_fatal("TIMEOUT","No serial frame to interrupt")
+    endtask
+
+    task recovery_case(fixture_t kind, string program_name, bit global_reset);
+        int got=0;
+        word_t fresh=global_reset ? 32'h3c : 32'h53;
+        fixture=kind;
+        firmware(program_name);
+        if (kind==I2C) i2c_frame(1,9,32'ha5,1,global_reset);
+        else interrupt_serial(global_reset);
+        if (global_reset) begin
+            // No valid image. A run request must leave the engine inert.
+            repeat (2) tick(.take(1),.pins(8'h03));
+            firmware(program_name);
+        end
+        // Stop retains the program. No load is allowed on that path.
+        if (kind==I2C) begin
+            i2c_frame(global_reset,global_reset ? 2 : 7,fresh,
+                      .flip_ack($test$plusargs("WRONG_ACK")!=0));
+        end else begin
+            send_word(fresh);
+            send_word(32'h100);
+            repeat (12000) begin
+                tick(.take(1));
+                if (last_cycle.delivered) got++;
+                if (last_cycle.halted) break;
+            end
+            if (!last_cycle.halted || got!=int'(kind==SPI))
+                `uvm_fatal("RECOVERY","Missing HALT or incorrect response count")
+            tick(0);
+        end
     endtask
 
     task body();
@@ -232,11 +316,16 @@ class engine_sequence extends uvm_sequence #(bus_cycle);
         firmware("i2c");
         fixture=I2C;
         plan();
-        i2c_frame(1,5);
+        i2c_frame(1,5,p.payload & 32'hff);
         plan();
-        i2c_frame(0,0);
+        i2c_frame(0,0,p.payload & 32'hff);
         firmware("uart");
         fixture=UART;
         stream(3,0,0,1);
+        for (int mode=0;mode<2;mode++) begin
+            recovery_case(SPI,"spi",mode[0]);
+            recovery_case(UART,"uart",mode[0]);
+            recovery_case(I2C,"i2c",mode[0]);
+        end
     endtask
 endclass

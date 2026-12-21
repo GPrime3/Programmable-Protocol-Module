@@ -12,6 +12,14 @@ class pin_checker extends uvm_subscriber #(observation);
     bit [1:0] old_bus = 2'b11;
     bit selected, sending, started, nack;
     fixture_t active_fixture;
+    bit expected_ack;
+    int expected_stretch;
+    bit [2:0] response_bins;
+    bit [5:0] cancelled, recovered;
+    bit recovering, needs_reload;
+    fixture_t resume_fixture;
+    int slot, frames_before, replies_before;
+    int queued;
     function new(string name, uvm_component parent); super.new(name,parent); endfunction
 
     function void require_pin(bit ok, string reason);
@@ -88,8 +96,11 @@ class pin_checker extends uvm_subscriber #(observation);
                 require_pin(started && scl_rises==10 && scl_falls==10 &&
                             cycles-last_scl==500 && t.prior_oe[1:0]==0,"Bad STOP");
                 require_pin(i2c_byte==pending[0],"I2C byte differs from host");
-                require_pin((i2c_frames==0 && !nack && stretch==5) ||
-                            (i2c_frames==1 && nack && stretch==0),"I2C ACK/stretch scenario");
+                require_pin(nack==!expected_ack,"I2C target response disagrees with plan");
+                require_pin(stretch==expected_stretch,"I2C stretch disagrees with plan");
+                if (!nack && stretch>0) response_bins[0]=1;
+                if (nack && stretch==0) response_bins[1]=1;
+                if (nack && stretch>0) response_bins[2]=1;
                 void'(pending.pop_front());
                 replies.push_back(nack ? 32'd2 : 32'd0);
                 i2c_frames++;
@@ -124,10 +135,75 @@ class pin_checker extends uvm_subscriber #(observation);
                     "Truncated frame or undelivered host data");
     endfunction
 
+    // Cancellation is an explicit test intent, never inferred from a broken
+    // frame. Require the designated serial phase and the real control edge.
+    function void cancel(observation t);
+        bit stop_edge=!t.d.run && !t.d.reset;
+        bit reset_edge=t.d.run && t.d.reset;
+        require_pin(!recovering && active_fixture!=DIRECT && t.d.fixture==active_fixture &&
+                    (stop_edge || reset_edge) && !t.d.load_valid,"Invalid cancellation edge");
+        require_pin(!t.tx_ready && !t.rx_valid && t.oe==0 && t.gpio_out==0 && !t.halted &&
+                    !t.fault && t.pc==0 && t.tx_level==0 && t.rx_level==0 && replies.size()==0,
+                    "Abort did not flush engine");
+        require_pin(t.image_valid==!t.d.reset && ((t.words==0)==t.d.reset),
+                    "Incorrect image disposition");
+        case (active_fixture)
+            SPI: require_pin(selected && previous[0] && t.prior_oe==8'h83 && spi_edges==5 && queued==1 &&
+                             pending.size()==2,"SPI interruption missed third rising edge");
+            UART: require_pin(sending && t.prior_oe==1 && uart_elapsed==3*868+435 && queued==1 &&
+                              pending.size()==1,"UART interruption missed data bit 2");
+            I2C: require_pin(started && scl_falls==3 && scl_rises==2 && stretch==3 &&
+                             !t.prior_oe[0] && !t.pins[0] && pending.size()==1,
+                             "I2C interruption missed active stretch");
+            default: require_pin(0,"Invalid interruption fixture");
+        endcase
+        slot=2*(int'(active_fixture)-1)+int'(t.d.reset);
+        require_pin(!cancelled[slot],"Duplicate abort case");
+        cancelled[slot]=1;
+        recovering=1;
+        needs_reload=t.d.reset;
+        resume_fixture=active_fixture;
+        frames_before=spi_frames+uart_frames+i2c_frames;
+        replies_before=responses;
+        `uvm_info("ABORT",$sformatf("edge=%0d %s %s queued=%0d",cycles,
+                  active_fixture.name(),t.d.reset ? "reset" : "stop",queued),UVM_LOW)
+        pending.delete();
+        selected=0;
+        sending=0;
+        started=0;
+        active_fixture=DIRECT;
+        previous=0;
+        old_bus=2'b11;
+    endfunction
+
     function void write(observation t);
         cycles++;
+        if (t.d.cancel_frame) begin
+            cancel(t);
+            return;
+        end
+        if (recovering) begin
+            require_pin(!t.d.reset && t.d.fixture==resume_fixture,"Unexpected recovery control");
+            if (!needs_reload) require_pin(!t.d.load_valid,"Stop recovery reloaded firmware");
+            if (t.d.run && !t.image_valid) begin
+                require_pin(needs_reload && t.oe==0 && !t.tx_ready && !t.rx_valid && t.pc==0,
+                            "Engine ran without a valid image");
+                return;
+            end
+        end
         if (t.d.reset || !t.d.run || t.d.fixture==DIRECT) begin
-            if (active_fixture!=DIRECT) check_idle();
+            if (active_fixture!=DIRECT) begin
+                check_idle();
+                if (recovering) begin
+                    require_pin(spi_frames+uart_frames+i2c_frames==frames_before+1 &&
+                                responses==replies_before+int'(resume_fixture!=UART),
+                                "Recovery frame or reply missing");
+                    recovered[slot]=1;
+                    recovering=0;
+                    `uvm_info("RESUME",$sformatf("edge=%0d %s completed",cycles,
+                              resume_fixture.name()),UVM_LOW)
+                end
+            end
             active_fixture=DIRECT;
             previous=0;
             old_bus=2'b11;
@@ -135,10 +211,19 @@ class pin_checker extends uvm_subscriber #(observation);
         end
         require_pin(active_fixture==DIRECT || active_fixture==t.d.fixture,"Changed fixture while running");
         active_fixture=t.d.fixture;
+        queued=int'(t.tx_level);
         if (t.d.tx_valid && t.tx_ready) begin
             if (t.d.tx_data==32'h100 && t.d.fixture!=I2C) markers++;
             else begin
                 require_pin(t.d.tx_data<=255,"Non-byte protocol payload");
+                if (t.d.fixture==I2C) begin
+                    require_pin(pending.size()==0,"Overlapping I2C requests");
+                    expected_ack=t.d.expect_ack;
+                    expected_stretch=int'(t.d.expect_stretch);
+                end
+                if (recovering)
+                    require_pin(t.d.tx_data==(needs_reload ? 32'h3c : 32'h53),
+                                "Unexpected recovery payload");
                 pending.push_back(t.d.tx_data[7:0]);
             end
         end
@@ -160,7 +245,10 @@ class pin_checker extends uvm_subscriber #(observation);
         check_idle();
         `uvm_info("PROTOCOLS",$sformatf("SPI=%0d UART=%0d I2C=%0d replies=%0d markers=%0d",
             spi_frames,uart_frames,i2c_frames,responses,markers),UVM_LOW)
-        require_pin(spi_frames==8 && uart_frames==3 && i2c_frames==2 &&
-                    responses==10 && markers==2,"Protocol coverage incomplete");
+        require_pin(spi_frames==10 && uart_frames==5 && i2c_frames==4 &&
+                    responses==14 && markers==6,"Protocol coverage incomplete");
+        require_pin(&response_bins,"Missing I2C ACK/stretch combination");
+        require_pin(!recovering && (&cancelled) && (&recovered),"Abort coverage incomplete");
+        `uvm_info("RECOVERY",$sformatf("cancelled=%02h recovered=%02h",cancelled,recovered),UVM_LOW)
     endfunction
 endclass

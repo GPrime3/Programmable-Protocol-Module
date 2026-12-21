@@ -89,7 +89,8 @@ def run_uvm():
         clean = all(re.search(rf"^UVM_{key} +: +0 *$", text, re.M)
                     for key in ("WARNING", "ERROR", "FATAL"))
         bad = re.search(r"^%Warning|[Ff]ailed to (start|find).*solver", text, re.M)
-        check(result.returncode == 0 and observed and clean and not bad and dat.is_file(),
+        recovery = "[RECOVERY] cancelled=3f recovered=3f" in text
+        check(result.returncode == 0 and observed and recovery and clean and not bad and dat.is_file(),
               f"UVM seed {seed} failed. Inspect {log}")
         edges = int(observed[1])
         print(f"[PASS] uvm        {name:20} {edges:6} edges", flush=True)

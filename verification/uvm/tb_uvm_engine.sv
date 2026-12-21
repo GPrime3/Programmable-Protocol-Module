@@ -9,6 +9,9 @@ package engine_types;
         bit [31:0] tx_data;
         bit [7:0] pins;
         fixture_t fixture;
+        // Verification intent only. None of these fields drive DUT ports.
+        bit cancel_frame, expect_ack;
+        bit [7:0] expect_stretch;
     } stimulus_t;
 endpackage
 
@@ -33,7 +36,7 @@ package engine_pkg;
         `uvm_object_utils(bus_cycle)
         stimulus_t d;
         bit accepted, delivered, halted;
-        bit [7:0] oe;
+        bit [7:0] oe, gpio_out;
         function new(string name="bus_cycle"); super.new(name); endfunction
     endclass
 
@@ -68,6 +71,7 @@ package engine_pkg;
                 #2ns;
                 req_item.halted = vif.halted;
                 req_item.oe = vif.gpio_oe;
+                req_item.gpio_out = vif.gpio_out;
                 seq_item_port.item_done();
             end
         endtask
@@ -198,5 +202,14 @@ module tb_uvm_engine;
         uvm_config_db#(virtual engine_if)::set(null,"uvm_test_top.env.agent","vif",bus);
         run_test("engine_test");
     end
+`ifdef ENGINE_WAVES
+    initial begin
+        string wave;
+        if ($value$plusargs("wave=%s", wave)) begin
+            $dumpfile(wave);
+            $dumpvars(0, dut);
+        end
+    end
+`endif
     initial #2000000ns $fatal(1,"Engine UVM timeout");
 endmodule

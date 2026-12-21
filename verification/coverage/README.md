@@ -27,14 +27,14 @@ Both benches instantiate the same depth-four engine. The runner normalizes only 
 | Existing directed firmware | 23 | Load via the real host interface, compare the engine and CPU models per edge, check end states and serial pins |
 | Randomized legal ALU programs | 8 | Use the existing seed 314159 generator and compare the full 256-word programs through the engine |
 | Host integration | 11 | Replay the full depth-four host suite with seed 314159 |
-| Engine UVM | 3 | Seeds 314159, 42 and 271828, 14 plans each, require a clean runtime summary and observation marker |
+| Engine UVM | 3 | Seeds 314159, 42 and 271828, each with 14 randomized plans and six directed recovery cases. Require both recovery masks, the observation marker and clean runtime reports |
 | New directed tests | 3 | Check reserved instructions, individual GPIO pins and RAM replacement |
 
 For the Python bench, the SystemVerilog monitor independently collects each accepted loader beat and compares every committed word against instruction RAM. This detects corruption even when the program never fetches the damaged address. It never writes the DUT. Checks also include the ordinary Python scoreboard and SystemVerilog assertions. The UVM bench keeps its independent port-level scoreboard and pin monitors.
 
 ## Reference run
 
-The baseline is the first 45 runs. The final column includes three additional directed tests. The default configuration checked 284,642 observed clock edges over 48 runs, including loading and reset. Counts reflect instrumented points under the pinned compiler.
+The baseline is the first 45 runs. The final column includes three additional directed tests. The default configuration checked 448,257 observed clock edges over 48 runs, including loading and reset. This includes the three UVM seeds. Counts reflect instrumented points under the pinned compiler.
 
 | Verilator metric | Baseline | Final | Total |
 | --- | ---: | ---: | ---: |
@@ -42,7 +42,7 @@ The baseline is the first 45 runs. The final column includes three additional di
 | Branch outcomes | 56 | 56 | 56 |
 | Expression points | 96 | 96 | 96 |
 | Toggle directions outside instruction RAM | 2,073 | 2,096 | 2,096 |
-| Instruction RAM toggle directions | 3,626 | 8,192 | 8,192 |
+| Instruction RAM toggle directions | 3,688 | 8,192 | 8,192 |
 
 The GPIO recovery fix replaced two expression outcomes for `fault` with three for `load_error || !in_range`. That raises the inventory from 10,492 to 10,493 points. The UVM raw instruction tests now exercise the reserved decode paths before the three additional tests run.
 
