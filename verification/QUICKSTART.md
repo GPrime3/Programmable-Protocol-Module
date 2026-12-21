@@ -12,7 +12,9 @@ gtkwave obj_dir/core_regression/i2c_stretch.vcd
 
 If your root Makefile includes `verification/rtl.mk`, the shorter `make check` also works.
 
-## Reproduce one failure and explain it
+`make check` includes `make python-tests` and `make smoke`. The Python examples assemble the checked-in sources directly and enforce a 20,000-step limit per protocol test. Generate a standalone image only when needed with e.g. `python3 assembler.py firmware/spi_tx.asm`. The short ADD smoke test writes its waveform to `obj_dir/smoke/protocol_cpu.vcd`.
+
+## Inspect a passing trace and inject a failure
 
 ![Timing detail from the passing RTL trace](i2c_stretch.png)
 
@@ -47,7 +49,7 @@ Use `make -f verification/rtl.mk TARGET` with one of the following targets.
 | protocols | 6 | 52,516 | SPI transmit, UART transmit/receive and three I²C target responses |
 | regression | 23 | 56,818 | All directed tests above |
 | random | 8 | 2,048 | Seeded, legal straight-line programs ending with HALT at address 255 |
-| check | 31 | 58,866 | Lint, directed tests and one random seed |
+| check | 31 core programs | 58,866 core cycles | Also runs lint, Python tests and the separate smoke bench |
 
 Each test resets the core for two clocks and checks for state changes on two extra clocks after HALT. Those four clocks are excluded from the totals. The normal build uses assertions, timing and VCD trace support. The watchdog allows 20,000 execution cycles and 256 instruction words per program.
 
@@ -74,7 +76,7 @@ To reproduce a specific assembly program, use `make -f verification/rtl.mk progr
 | uart_send / uart_recv | GPIO0, 8N1, one 0x53 byte, 868 clocks per bit. TX checks each level for the full slot. RX checks sample times and stop bit. |
 | i2c_ack / i2c_nack / i2c_stretch | GPIO0 SCL, GPIO1 SDA, ideal pull-ups, nominal 500 cycles per half-period. One raw 0xA5 byte, ninth-clock ACK or NACK, START and STOP. R2 contains 0 for ACK and 2 for NACK. |
 
-Protocol timing is implemented in assembly. For example, the two I²C data paths take equal time because one executes a JMP and the other a NOP. These tests cover selected byte transfers. Multi-byte transactions, SPI receive, full I²C addressing, real pad behavior, CDC and physical timing closure remain open.
+Protocol timing is implemented in assembly. For example, the two I²C data paths take equal time because one executes a JMP and the other a NOP. These tests cover selected byte transfers. The engine suite also checks full-duplex SPI Mode 0. Multi-byte I²C transactions, full addressing, real pad behavior, CDC and physical timing closure remain open.
 
 ### ALU design and coverage
 
@@ -82,7 +84,7 @@ Read `rtl/protocol_cpu.sv` in two passes. The combinational logic selects a 32-b
 
 The core implements classes 0 through 8. HOST transfers use ready/valid ports. The standalone CPU bench ties them inactive. Use the engine bench for PULL and PUSH. Reserved primary opcodes hold state. WAIT 0 and 1 each take one cycle. WAIT N counts its issue edge. The chip wrapper must provide synchronized GPIO samples. Reset and HALT preserve the original interface.
 
-**ISA clarification.** This implementation follows the supplied Python model for IN. It writes the masked input and sets Z when that result is zero. Sections 7 and 13 of the initial ISA document say IN preserves Z. Update those two sections if adopting this behavior. The gpio test exercises both branch directions after IN.
+**Architectural checks.** IN sets Z when the masked input is zero, as specified in ISA sections 7 and 13. The gpio test exercises both branch directions. Run `make -f verification/rtl.mk architecture` for standalone PC wrap, masked IN followed by BZ, and integrated HOST flag preservation. These Python checks also run under `check` and `full-check` and add no RTL cycles to the table.
 
 ```bash
 make -f verification/rtl.mk random SEED=42
@@ -100,6 +102,8 @@ These are operand selection and flag bins. They do not measure all possible 32-b
 
 ## Optional UVM tests
 
+For the full engine, see [System-level UVM verification](uvm/ENGINE_UVM.md). The commands below target the standalone CPU.
+
 ```bash
 bash verification/uvm/run_isolated.sh uvm-alu
 bash verification/uvm/run_isolated.sh uvm-add
@@ -107,6 +111,20 @@ bash verification/uvm/run_isolated.sh uvm-add
 
 The launcher needs Python 3.11+ with venv, compatible Linux wheels, a C++20 compiler and internet on the first run. It caches the Verilator 5.54.0 and uvmls 0.1.1 wheels in an isolated user environment for their simulator binary and bundled UVM 1.2 SV sources. The system Verilator stays unchanged. To use your own installation, set UVM_SRC to the directory containing uvm_pkg.sv and use `make -f verification/rtl.mk uvm-alu UVM_VERILATOR=/path/to/verilator`.
 
-The existing add_test checks 49 observations. The extended alu_test reuses the driver and monitor for all 11 functions. It requires 609 observations and all 248 operand bins, with no UVM errors or fatals. The driver streams instructions directly, allowing two 8-bit PC wraps. This test bypasses instruction memory. The scoreboard predicts from the observed words and checks all registers, PC, Z and HALT. The UVM suite uses directed sequences. The seeded random generator is in Python.
+The existing add_test checks 49 observations. The extended alu_test reuses the driver and monitor for all 11 functions. It requires 609 observations and all 248 operand bins, with no UVM errors or fatals. The driver streams instructions directly, allowing two 8-bit PC wraps. This test bypasses instruction memory. The scoreboard predicts from the observed words and checks all registers, PC, Z and HALT. These standalone UVM tests use directed sequences. The standalone seeded ALU generator is in Python.
 
 The optional build uses UVM_NO_DPI and allows nonfatal library warnings. The UVM macros can produce width warnings, and the UVM library can warn about an unsigned comparison. The normal regression retains strict lint. See `obj_dir/uvm_add/alu.log` and `obj_dir/uvm_add/run.log`.
+
+## Formal verification
+
+Run `bash verification/formal/run.sh isa` for the standalone instruction proof and its 37 witness goals. Run `make -f verification/rtl.mk formal` for the complete FIFO, CPU, ISA and loader checks, including 15 injected faults. See [Formal verification](formal/README.md) for setup, assumptions, scope and waveform commands.
+
+## RTL code coverage
+
+Run `make -f verification/rtl.mk coverage` to replay the integrated depth-four engine workloads under Verilator coverage. Open `obj_dir/rtl_coverage/report/rtl_coverage.html` for the results. See [RTL coverage](coverage/README.md) for per-suite metrics, new tests and scope.
+
+## Qualify a committed V1 candidate
+
+From a clean Git checkout on Linux or WSL, run `python3 verification/release.py`. Commit all intended changes first. The runner clones HEAD locally into temporary storage and never pushes. Set TMPDIR to a Linux filesystem with room for two UVM builds. Use Python 3.11+ with venv and pip, Git, Make, a C++20 compiler and Verilator for ordinary tests. The first run needs network access for the isolated UVM and formal tools. Synthesis uses the formal installation of YoWASP Yosys. The normal build and coverage have separate directories.
+
+By default the suites run sequentially. With enough RAM and CPU, `RELEASE_JOBS=2 UVM_JOBS=2 python3 verification/release.py` runs two suites concurrently. The runner saves logs under `obj_dir/release/`. Only a successful run prints `RELEASE_PASS` and creates a ZIP containing the tested commit, tree, checksums, logs, formal results and coverage report. Preserve that ZIP outside the build directory. A new commit requires a new run for evidence tied to that commit. An XC7 estimate does not establish board timing.

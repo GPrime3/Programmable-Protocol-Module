@@ -165,4 +165,8 @@ module protocol_cpu (
             endcase
         end
     end
+
+`ifdef VERIFY_CPU
+    `include "protocol_cpu_properties.svh"
+`endif
 endmodule

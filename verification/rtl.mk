@@ -29,7 +29,25 @@ $(SIM): $(SOURCES) verification/rtl.mk
 regression: $(SIM)
 	$(RUN)
 
-check: lint regression random
+.PHONY: architecture
+architecture:
+	$(PYTHON) -m unittest -v verification.test_architecture
+
+check: lint architecture regression random python-tests smoke
+
+.PHONY: python-tests smoke
+python-tests:
+	@output=$$($(PYTHON) -c 'import test_assembler, test_cpu') && test -z "$$output"
+	$(PYTHON) test_assembler.py
+	$(PYTHON) test_cpu.py
+
+smoke: obj_dir/smoke/Vtb_protocol_cpu
+	cd obj_dir/smoke && ./Vtb_protocol_cpu
+
+obj_dir/smoke/Vtb_protocol_cpu: rtl/protocol_cpu.sv verification/tb_protocol_cpu.sv verification/rtl.mk
+	mkdir -p $(@D)
+	$(VERILATOR) --binary --timing --trace --assert -Wall --top-module tb_protocol_cpu --Mdir $(@D) $(filter %.sv,$^)
+	touch "$@"
 
 random: $(SIM)
 	$(PYTHON) -m verification.random_alu --seed $(SEED)
@@ -54,3 +72,13 @@ faults: regression
 	$(PYTHON) -m verification.fault_checks
 
 include verification/engine.mk
+
+# Separate from full-check. The first formal run installs isolated tools.
+.PHONY: formal formal-prove formal-cover formal-faults
+formal:
+	bash verification/formal/run.sh all
+
+formal-prove formal-cover formal-faults:
+	bash verification/formal/run.sh $(@:formal-%=%)
+
+include verification/coverage/coverage.mk

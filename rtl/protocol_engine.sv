@@ -67,7 +67,9 @@ module protocol_engine #(
     assign in_range    = {1'b0, pc} < image_words;
     assign fault       = load_error || (active && !in_range);
     assign instruction = in_range ? imem[pc] : 16'h0200; // trap into HALT
-    assign gpio_oe     = fault ? 8'd0 : core_oe;
+    // Stop/reset can drop fault before the CPU clears core_oe. Keep the
+    // bounds mask independent of run/reset throughout that interval.
+    assign gpio_oe     = (load_error || !in_range) ? 8'd0 : core_oe;
     assign accept_tx   = active && in_range && !halted && (instruction[15:9] != 7'd1);
     assign tx_ready    = accept_tx && tx_space;
 
@@ -89,4 +91,8 @@ module protocol_engine #(
         .pull_valid(pull_valid), .pull_ready(pull_ready), .pull_data(pull_data),
         .push_valid(push_valid), .push_ready(push_ready), .push_data(push_data)
     );
+
+`ifdef VERIFY_LOADER
+    `include "protocol_engine_properties.svh"
+`endif
 endmodule

@@ -8,7 +8,7 @@ make -f verification/rtl.mk engine-wave DEMO=swap
 gtkwave obj_dir/engine_4/swap.vcd
 ```
 
-The default run checks 23 directed CPU tests, eight seeded programs and nine integration tests. The final line for seed 314159 and FIFO depth four is `PASS: 9 engine tests, 61520 clock edges checked`. The host suite includes reset and image transfer edges. If the old assembler reports a missing I/O dispatcher, the existing image builder uses its I/O encoder directly.
+The default run checks 23 directed CPU tests, eight seeded programs and fourteen integration tests. The final line for seed 314159 and FIFO depth four is `PASS: 14 engine tests, 140632 clock edges checked`. The host suite includes reset and image transfer edges.
 
 ## Demo
 
@@ -34,29 +34,39 @@ The synthesis top is `protocol_engine`. Compile `rtl/word_fifo.sv`, `rtl/protoco
 5. Keep `run` high to drain any final RX words after HALT. TX acceptance closes on the HALT instruction. A rising edge with `run=0` clears the CPU and both queues, discarding pending data and retaining the program.
 6. Raise `run` to restart the same image or send a replacement while stopped. The first accepted word of a replacement invalidates the previous image. Reset to abandon a partial load.
 
-If word 256 arrives without `load_last`, `fault` stays high until reset. A PC outside the committed image releases GPIO output enables, raises fault and substitutes HALT. Stop execution to recover. The eight-bit PC wraps at address 255. Reserved opcode behavior is unchanged.
+If word 256 arrives without `load_last`, `fault` stays high until reset. A PC outside the committed image releases GPIO output enables, raises fault and substitutes HALT. Stop execution to recover. The pins stay released even if stop or reset deasserts `fault` before the synchronous clear. The eight-bit PC wraps at address 255. Unsupported instructions hold the CPU state, including output enables, until the host stops or resets the engine.
 
 | HOST instruction | Direction | Behavior |
 | --- | --- | --- |
 | PULL Rd | Host TX into CPU | Pop into Rd. Stall on empty. |
 | PUSH Rs | CPU into host RX | Enqueue Rs. Stall on full. |
 
-Both use opcode 8, direction in bit 11, the register in bits 10 through 9, and nine zero low bits. Neither changes Z. The core now exposes six additional ports. Standalone benches should tie `pull_valid`, `pull_data` and `push_ready` low and connect unused wires to `pull_ready`, `push_valid` and `push_data`. The packaged regression and UVM benches include those connections. The older manual bench is left untouched.
+Both use opcode 8, direction in bit 11, the register in bits 10 through 9, and nine zero low bits. Neither changes Z. The core now exposes six additional ports. Standalone benches should tie `pull_valid`, `pull_data` and `push_ready` low and connect unused wires to `pull_ready`, `push_valid` and `push_data`. The packaged regression and UVM benches include those connections.
 
 ## Verification and synthesis
 
 | Make target | Purpose |
 | --- | --- |
 | `check` | Original CPU regression and seeded ALU programs |
-| `engine` | Nine host tests with the selected DEPTH and SEED |
+| `engine` | Fourteen host tests with the selected DEPTH and SEED |
 | `full-check` | Both suites and lint |
 | `engine-matrix` | Repeat all host tests with FIFO depths 1, 3 and 4 |
 | `engine-wave DEMO=echo` | Trace the 256-word randomized backpressure test |
+| `engine-wave DEMO=recovery` | Inspect GPIO release before and after a stop or reset edge during a bounds fault |
+| `engine-wave DEMO=decode` | Trace NOP and HALT padding variants with pending TX traffic |
 | `engine-synth` | Optional generic Yosys synthesis and structural check |
 | `engine-xc7` | Optional Xilinx 7-series fabric estimate without board I/O |
 
-The engine harness drives only external ports. The Python model reuses `cpu.py` for existing operations and adds independent loader, queue and HOST behavior. The SystemVerilog bench observes internal state for checking. Each trace compares pre-edge handshakes and sampled GPIO, then post-edge registers, Z, PC, wait count, both levels, instruction, outputs and status. Assertions cover TX and RX stability, blocked and committed HOST instructions, write protection and pending PUSH data. UVM still covers the ALU separately.
+The engine harness drives only external ports. The Python model reuses `cpu.py` for existing operations and adds independent loader, queue and HOST behavior. The SystemVerilog bench observes internal state for checking. Each trace compares pre-edge handshakes and sampled GPIO, then post-edge registers, Z, PC, wait count, both levels, instruction, outputs and status. Assertions cover TX and RX stability, blocked and committed HOST instructions, write protection and pending PUSH data. The optional [system-level UVM suite](uvm/ENGINE_UVM.md) adds constrained traffic and independent pin checks. Its targets run separately from this Python regression and the ALU UVM tests.
 
-The default seed returned all 256 echo words in order, with both empty PULL and full PUSH stalls. Loader tests cover a partial image, an attempted write while running, a shorter replacement, out-of-bounds fetch, address 255 and overflow. Other tests cover all four registers, queue flush, counter backpressure, SPI, UART and I²C-to-UART replacement.
+The default seed returned all 256 echo words in order, with both empty PULL and full PUSH stalls. Loader tests cover a partial image, a pending write held across stop until acceptance, a shorter replacement, out-of-bounds fetch, address 255, five blocked cycles after overflow and reset on the prospective 256th beat. Other tests cover all four registers, queue flush, counter backpressure, SPI, UART and I²C-to-UART replacement.
 
 Yosys 0.72 with the default four-word FIFOs reported no structural problems. The fabric-only XC7 estimate was 665 logic cells, 195 FDRE, 24 RAM64M and 12 RAM32M. The two memory primitive counts are separate from the logic cell estimate. These results do not establish achievable frequency or physical board operation. To use the tested WebAssembly build, pass `YOSYS=yowasp-yosys` to either synthesis target. The output logs are in `obj_dir`.
+
+## Release checks
+
+- `make engine-wave DEMO=uart_rx` loads `host_uart_rx.asm` for a single 8N1 frame on GPIO0. Read two 32-bit RX words in order, the zero-extended byte and the stop sample (1 valid, 0 framing error). Drain before stopping. Restart for another frame. This example does not buffer continuous traffic. The Python-driven RTL tests cover reception at depths 1, 3 and 4. Engine UVM covers transmit.
+- `make engine-wave DEMO=i2c_late` stretches the ACK, NACK and STOP clock releases by 17, 31 and 1024 clocks respectively. The Python replay schedules target inputs using predicted OE. The SV fixture combines these inputs with actual DUT drive. Independent UVM pin feedback covers stretching during data only.
+- `make engine-wave DEMO=wait_recovery` checks stop and reset during both WAIT 4095 and a blocked WAITPIN. The initialized TX and RX queues must flush. Stop retains the image and reset requires a reload.
+
+The original examples in `firmware/` exercise the Python simulator. Use `verification/programs/` for cycle-checked RTL tests and host examples. Their timing and host conventions can differ.

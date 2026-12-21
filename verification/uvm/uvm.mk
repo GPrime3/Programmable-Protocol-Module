@@ -29,3 +29,5 @@ uvm-add uvm-alu: $(UVM_SIM)
 	@grep -q '$(MARKER)' $(REPORT)
 	@grep -Eq '^UVM_ERROR +: +0[[:space:]]*$$' $(REPORT)
 	@grep -Eq '^UVM_FATAL +: +0[[:space:]]*$$' $(REPORT)
+
+include verification/uvm/engine.mk

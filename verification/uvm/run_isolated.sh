@@ -26,6 +26,12 @@ export CXXFLAGS="${CXXFLAGS:-} -std=c++20"
 target="${1:-uvm-add}"
 case "$target" in
     uvm-add|uvm-alu) ;;
-    *) echo "Choose uvm-add or uvm-alu" >&2; exit 2 ;;
+    uvm-engine-images|uvm-engine|uvm-engine-matrix|uvm-engine-faults|uvm-engine-wave|coverage-run)
+        export PATH="$env_dir/bin:$PATH"
+        if ! command -v z3 >/dev/null; then
+            "$env_dir/bin/python" -m pip install --only-binary=:all: --no-deps z3-solver==4.13.4.0
+        fi
+        ;;
+    *) echo "Choose uvm-add, uvm-alu, uvm-engine-images, uvm-engine, uvm-engine-matrix, uvm-engine-faults, uvm-engine-wave or coverage-run" >&2; exit 2 ;;
 esac
 exec make -f verification/rtl.mk "$target" UVM_VERILATOR="$VERILATOR_ROOT/bin/verilator"

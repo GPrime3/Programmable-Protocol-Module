@@ -17,6 +17,8 @@ module tb_protocol_cpu;
 
     logic [7:0]  pc;
     logic        halted;
+    logic        pull_ready, push_valid;
+    logic [31:0] push_data;
 
 
     // --------------------------------
@@ -31,7 +33,13 @@ module tb_protocol_cpu;
         .gpio_out    (gpio_out),
         .gpio_oe     (gpio_oe),
         .pc          (pc),
-        .halted      (halted)
+        .halted      (halted),
+        .pull_valid  (1'b0),
+        .pull_data   (32'd0),
+        .pull_ready  (pull_ready),
+        .push_ready  (1'b0),
+        .push_valid  (push_valid),
+        .push_data   (push_data)
     );
 
 
@@ -235,4 +243,9 @@ module tb_protocol_cpu;
 
     end
 
+    // This smoke program never issues HOST or GPIO instructions.
+    always @(negedge clk) begin
+        if (!reset && {pull_ready, push_valid, gpio_out, gpio_oe} !== 18'd0)
+            $fatal(1, "Unexpected host or GPIO activity, push_data=%h", push_data);
+    end
 endmodule

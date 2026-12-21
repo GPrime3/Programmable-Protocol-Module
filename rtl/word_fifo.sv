@@ -49,4 +49,10 @@ module word_fifo #(
             endcase
         end
     end
+
+`ifdef VERIFY_FIFO
+    `include "word_fifo_properties.svh"
+`elsif VERIFY_LOADER
+    `include "ring_invariants.svh"
+`endif
 endmodule

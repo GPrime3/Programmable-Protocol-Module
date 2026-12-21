@@ -3,6 +3,14 @@
 BIT = 868
 START = 21
 
+# Literal instruction words keep this trace checker independent of the assembler.
+WAITPIN_SCL_HIGH = 0x6100  # WAITPIN GPIO0, HIGH
+IN_R2_SDA = 0x3404         # IN R2, 0x02
+# Zero-based SCL release index and extra cycles.
+STRETCH = {"i2c_stretch": (2, 5), "i2c_ack_hold": (8, 17),
+           "i2c_nack_hold": (8, 31), "i2c_stop_hold": (9, 1024)}
+NACK = {"i2c_nack", "i2c_nack_hold"}
+
 
 class InputDriver:
     """Create a deterministic replay of external levels for the model and RTL."""
@@ -11,7 +19,7 @@ class InputDriver:
         self.scl = 1
         self.rises = 0
         self.ack = False
-        self.delay = 5 if name == "i2c_stretch" else 0
+        self.release, self.delay = STRETCH.get(name, (2, 0))
 
     def sample(self, cycle, oe):
         if self.name == "gpio":
@@ -28,13 +36,13 @@ class InputDriver:
 
         # Ideal pull-ups. Latches must stay low, verified on the observed trace.
         scl = int(not (oe & 1))
-        if self.rises == 2 and not self.scl and scl and self.delay:
+        if self.rises == self.release and not self.scl and scl and self.delay:
             scl = 0
             self.delay -= 1
         if not self.scl and scl:
             self.rises += 1
         if self.scl and not scl:
-            self.ack = (self.rises == 8 and self.name != "i2c_nack")
+            self.ack = (self.rises == 8 and self.name not in NACK)
         self.scl = scl
         sda = int(not (oe & 2) and not self.ack)
         return scl | (sda << 1)
@@ -118,26 +126,32 @@ def check_i2c(name, rows):
             bits.append(sda)
         if old_scl and not scl:
             falls.append(row.cycle)
-        if row.instruction == 0x6100 and row.pc == row.fetch_pc:
+        if row.instruction == WAITPIN_SCL_HIGH and row.pc == row.fetch_pc:
             stalls.append(row.cycle)
+            if len(rises) == 9:
+                require(not sda and rows[i-1].gpio_oe & 2, "SDA released before STOP")
+            if len(rises) == 8:
+                require(not (rows[i-1].gpio_oe & 2), "SDA driven during stretched ACK")
             require(i and not scl and not (rows[i-1].gpio_oe & 1), "Invalid clock stretch")
-        if row.instruction == 0x3404:
+        if row.instruction == IN_R2_SDA:
             require(i and scl and not (rows[i-1].gpio_oe & 2), "Master must release SDA for ACK")
             samples.append(row.cycle)
         before = pins
 
-    nack = int(name == "i2c_nack")
-    extra = 5 if name == "i2c_stretch" else 0
+    nack = int(name in NACK)
+    release, extra = STRETCH.get(name, (2, 0))
+    low = [500]*10
+    low[release] += extra
     require(len(starts) == len(stops) == 1 and len(falls) == len(rises) == 10,
             f"Invalid START/STOP or clock count {starts} {stops} {falls} {rises}")
     require(falls[0] - starts[0] == 500 and stops[0] - rises[9] == 500,
             "Bad framing around START or STOP")
     # The tenth SCL release is for STOP and carries no data.
     require(bits == [1, 0, 1, 0, 0, 1, 0, 1, nack, 0], f"Unexpected I2C samples {bits}")
-    require([r-f for r, f in zip(rises, falls)] == [500, 500, 500+extra] + [500]*7,
+    require([r-f for r, f in zip(rises, falls)] == low,
             "SCL low interval or stretch duration mismatch")
     require([f-r for f, r in zip(falls[1:], rises)] == [500]*9, "SCL high interval mismatch")
-    require(stalls == list(range(rises[2]-extra, rises[2])), f"Unexpected stalled cycles {stalls}")
+    require(stalls == list(range(rises[release]-extra, rises[release])), f"Unexpected stalled cycles {stalls}")
     require(samples == [rises[8]+250] and rows[-1].R2 == (nack << 1), "Bad ACK sample")
     require(rows[-1].gpio_in == 3 and rows[-1].gpio_oe == 0, "Bus not idle")
     return f"I2C 0xA5, {'NACK' if nack else 'ACK'}, {len(stalls)} stretch cycles, bus released"

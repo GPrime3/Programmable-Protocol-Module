@@ -7,7 +7,7 @@ import sys
 
 from .engine_model import Drive, Edge, Engine
 from .run_regression import PROGRAMS, assemble_image, State
-from .protocol_checks import InputDriver, check_i2c
+from .protocol_checks import BIT, InputDriver, check_i2c
 
 
 def check(ok, why):
@@ -16,7 +16,8 @@ def check(ok, why):
 
 
 class Bench:
-    def __init__(self, folder, depth, seed):
+    def __init__(self, folder, depth, seed, *, coverage=False):
+        self.coverage = coverage
         self.folder = folder
         self.depth = depth
         self.rng = random.Random(seed)
@@ -69,6 +70,8 @@ class Bench:
         stimulus.write_text(str(len(self.stimulus)) + "\n" + "".join(
             " ".join(f"{x:x}" for x in drive) + "\n" for drive in self.stimulus))
         cmd = [str(self.folder / "Vtb_protocol_engine"), f"+vectors={stimulus}"]
+        if self.coverage:
+            cmd.append(f"+verilator+coverage+file+{path}.dat")
         if wave:
             cmd.append(f"+wave={path}.vcd")
         result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -168,12 +171,15 @@ def restart(b, wave):
 def loader(b, wave):
     b.tick(run=0, load_valid=1, load_data=0x1015)
     b.tick(run=0)
-    # Running an incomplete image cannot execute or accept a programming beat.
-    b.tick(run=1, load_valid=1, load_data=0x1000, load_last=1)
+    # Keep every pending word stable until accepted, including across stop.
+    partial = len(b.stimulus)
+    b.tick(run=1, load_valid=1, load_data=0x0200, load_last=1)
     b.tick(run=0, load_valid=1, load_data=0x0200, load_last=1)
-    b.tick(run=1, load_valid=1, load_data=0x1042, load_last=1)
-    b.tick()
-    b.tick(run=0)
+    live = len(b.stimulus)
+    for _ in range(3):
+        b.tick(run=1, load_valid=1, load_data=0x1042)
+    b.tick(run=0, load_valid=1, load_data=0x1042)
+    b.tick(run=0, load_valid=1, load_data=0x0200, load_last=1)
     b.tick()
     b.tick()
     b.load([0x7001])  # Address 1 belonged to the previous, longer program.
@@ -182,8 +188,12 @@ def loader(b, wave):
     b.load([0x0200])
     b.tick()
     rows = b.simulate("loader", wave)
-    check(rows[4].pc == 0 and not rows[4].image_valid and not rows[4].load_ready, "Incomplete load")
-    check(rows[7].halted and rows[10].r0 == 21 and not rows[6].load_ready, "Live write succeeded")
+    r = rows[partial]
+    check(r.pc == 0 and not r.image_valid and not r.load_ready, "Incomplete load")
+    check(all(not r.load_ready and r.r0 == 21 for r in rows[live:live+3])
+          and rows[live+1].halted, "Live write disturbed the old program")
+    check(rows[live+3].load_ready and rows[live+3].words == 1 and not rows[live+3].image_valid
+          and rows[live+6].halted and rows[live+6].r0 == 0x42, "Lost delayed replacement")
     check(rows[-3].fault and rows[-3].halted and not rows[-3].gpio_oe, "Missing range fault")
     check(rows[-1].halted and not rows[-1].fault, "Failed to recover")
     return "partial load, live write rejection, shorter image, bounds fault and recovery"
@@ -196,16 +206,69 @@ def capacity(b, wave):
     last = len(b.stimulus)-1
     for _ in range(256):
         b.tick(run=0, load_valid=1)
-    b.tick(run=0, load_valid=1, load_data=0x0200, load_last=1)
-    b.tick()
+    blocked = len(b.stimulus)
+    for run in (0, 0, 0, 0, 1):
+        b.tick(run=run, load_valid=1, load_data=0x0200, load_last=1)
     b.tick(reset=1, run=0)
+    # Reset wins even on the prospective overflow edge. No beat is accepted.
+    for _ in range(255):
+        b.tick(run=0, load_valid=1)
+    collision = len(b.stimulus)
+    b.tick(reset=1, run=0, load_valid=1)
     b.load([0x0200])
     b.tick()
     rows = b.simulate("capacity", wave)
     check(rows[last].words == 256 and rows[last].pc == 255 and rows[last].halted, "Address 255")
-    check(rows[-5].fault and not rows[-5].load_ready and not rows[-4].image_valid, "Load overflow")
+    check(all(r.fault and not r.load_ready and not r.image_valid and r.words == 256
+              for r in rows[blocked:blocked+5]), "Overflow lock failed")
+    r = rows[collision]
+    check(rows[collision-1].words == 255 and not r.load_ready and not r.words
+          and not r.image_valid and not r.fault, "Reset lost priority at word 256")
     check(rows[-1].halted and not rows[-1].fault, "Reset recovery")
     return "address 255 executed, overlong image rejected until reset"
+
+
+def recovery(b, wave):
+    # SET GPIO1, drive both pins, then fall off the end. The low GPIO0
+    # must stay released even before the synchronous stop/reset is sampled.
+    points = []
+    for reset in (0, 1):
+        for hold in (0, 2):
+            b.load([0x4004, 0x4e06, 0x0000])
+            for _ in range(3 + hold):
+                b.tick()
+            points.append((len(b.stimulus), reset, hold))
+            b.tick(run=reset, reset=reset, fixture=2, pins=3)
+            b.tick()
+    rows = b.simulate("recovery", wave)
+    for i, reset, hold in points:
+        driven, trap = rows[i-hold-2], rows[i-1]
+        check((driven.gpio_out, driven.gpio_oe) == (2, 3) and trap.fault
+              and trap.gpio_oe == 0 and trap.halted == bool(hold), "Invalid fault setup")
+        r = rows[i]
+        check(r.gpio_in == 3 and not r.gpio_oe and not r.fault and not r.pc
+              and not r.halted, "Drive reappeared during recovery")
+        check(r.image_valid == (not reset) and rows[i+1].pc == (not reset),
+              "Incorrect restart or reset invalidation")
+    return "GPIO stays released on immediate and delayed stop/reset after bounds fault"
+
+
+def decode(b, wave):
+    points = []
+    for nop, halt in ((0, 0x0200), (1, 0x0201), (0x01ff, 0x03ff)):
+        b.load([nop, halt])
+        points.append(len(b.stimulus))
+        b.tick()
+        b.tick(tx_valid=1, tx_data=0x55)
+        b.tick(tx_valid=1, tx_data=0x55)
+        b.tick(run=0)
+    rows = b.simulate("decode", wave)
+    for i in points:
+        check(rows[i].pc == 1 and not rows[i].halted and rows[i].tx_ready,
+              "NOP changed execution or blocked TX")
+        check(all(r.halted and r.pc == 1 and not r.tx_ready and not r.tx_level and not r.fault
+                  for r in rows[i+1:i+3]), "HALT alias changed PC or accepted TX")
+    return "SYS padding ignored, TX closed on HALT issue and while halted"
 
 
 def spi(b, wave):
@@ -262,15 +325,84 @@ def check_uart(rows, payload):
     check(all(levels[cursor:]) and rows[-1].halted, "UART final idle")
 
 
-def swap(b, wave):
-    # Run the same I2C firmware twice, then load UART without asserting reset.
+def uart_rx(b, wave):
+    b.load("host_uart_rx")
+    frames = [(0x53, 1), (0x00, 1), (0xff, 1), (0xa6, 0)]
+    starts = []
+    for byte, stop in frames:
+        b.tick(run=0, pins=1)
+        for _ in range(20):
+            b.tick(pins=1)
+        starts.append(len(b.stimulus))
+        for level in [0] + [(byte >> i) & 1 for i in range(8)] + [stop]:
+            for _ in range(BIT):
+                b.tick(pins=level)
+        # Hold off the host past the end of the stop bit. At depth one the
+        # second PUSH must stall without corrupting the byte in the FIFO.
+        for _ in range(6):
+            b.tick(pins=1, rx_ready=1)
+    rows = b.simulate("uart_rx", wave)
+    check(b.received == [x for pair in frames for x in pair], "Byte or stop sample lost")
+    check(not any(r.gpio_oe or r.fault for r in rows), "RX drove a pin or faulted")
+    for start in starts:
+        end = start + 10*BIT
+        reads = [i-start for i in range(start-20, end) if rows[i-1].instruction >> 11 == 6]
+        check(reads == [BIT + BIT//2 + i*BIT for i in range(9)], "RX off center")
+        check(rows[end-1].rx_level == min(2, b.depth) and rows[end-1].halted == (b.depth > 1),
+              "RX backpressure failure")
+        check(rows[end+5].halted and not rows[end+5].rx_level, "RX drain failure")
+    return "four UART frames including low stop, center sampling and stalled host"
+
+
+def wait_recovery(b, wave):
+    checkpoints = []
+    for word, reset in [(0x5fff, 1), (0x6100, 1), (0x5fff, 0), (0x6100, 0)]:
+        # Drive GPIO1 and leave one word in each queue before interrupting.
+        b.load([0x4004, 0x4e04, 0x8800, word, 0x0200])
+        b.tick(tx_valid=1, tx_data=0x55)
+        b.tick()
+        b.tick()
+        for _ in range(2048 if word == 0x5fff else 32):
+            b.tick()
+        cut = len(b.stimulus)
+        b.tick(reset=reset, run=reset)
+        if reset:
+            b.tick()
+            b.load([0x102a, 0x0200])
+            b.tick()
+            b.tick()
+        else:
+            for _ in range(3 + (4095 if word == 0x5fff else 1) + 1):
+                b.tick(pins=1, rx_ready=1)
+        checkpoints.append((cut, word, reset, len(b.stimulus)-1))
+    rows = b.simulate("wait_recovery", wave)
+    for cut, word, reset, end in checkpoints:
+        old, cleared, done = rows[cut-1], rows[cut], rows[end]
+        check((old.pc, old.instruction, old.gpio_oe, old.tx_level, old.rx_level, old.wait)
+              == (3, word, 2, 1, 1, 2047 if word == 0x5fff else 0), "Incorrect stall setup")
+        check(cleared.image_valid == 1-reset and not any((cleared.wait, cleared.pc,
+              cleared.halted, cleared.gpio_out, cleared.gpio_oe, cleared.tx_level,
+              cleared.rx_level, cleared.fault)), "State survived interruption")
+        if reset:
+            check(not rows[cut+1].image_valid and not rows[cut+1].pc and done.r0 == 42,
+                  "Reset did not require a clean reload")
+        else:
+            check(rows[cut+1].pc == 1 and not rows[end-1].halted and rows[end-1].pc == 4,
+                  "Restart timing changed")
+        check(done.halted and not done.fault, "Failed to recover")
+    return "reset and stop during WAIT 4095 and blocked WAITPIN"
+
+
+def i2c_segments(b, names):
+    # Open-loop replay uses predicted OE to schedule the target. The SV
+    # fixture resolves actual DUT drive and UVM independently reacts to pins.
     b.load("host_i2c")
     segments = []
-    for name in ("i2c_stretch", "i2c_nack"):
+    for name in names:
         b.tick(run=0)
         drive = InputDriver(name)
         start = len(b.stimulus)
-        for i in range(12000):
+        for i in range(14000):
             oe = b.ref.cpu.gpio_oe
             external = drive.sample(i+1, oe) | (oe & 3)
             row = b.tick(pins=external, fixture=2, rx_ready=1, tx_valid=int(i == 0), tx_data=0xa5)
@@ -278,11 +410,10 @@ def swap(b, wave):
                 break
         check(row.halted and not row.fault, "I2C timeout or trap")
         segments.append((name, start, len(b.stimulus)))
-    b.load("host_uart")
-    first_tx = len(b.stimulus)
-    b.stream([0x53, 0x100], 0)
-    rows = b.simulate("swap", wave)
-    check(b.sent == [0xa5, 0xa5, 0x53, 0x100] and b.received == [0, 2], "Bad ACK or NACK feedback")
+    return segments
+
+
+def check_segments(rows, segments):
     for name, start, end in segments:
         # Convert fetched word and committed state to the core pin monitor format.
         trace = []
@@ -291,11 +422,30 @@ def swap(b, wave):
             trace.append(State(i-start+1, prev.pc, prev.instruction, r.pc, r.r0, r.r1,
                                r.r2, r.r3, r.z, r.gpio_out, r.gpio_oe, r.halted, r.wait, r.gpio_in))
         check_i2c(name, trace)
+
+
+def i2c_late(b, wave):
+    segments = i2c_segments(b, ("i2c_ack_hold", "i2c_nack_hold", "i2c_stop_hold"))
+    rows = b.simulate("i2c_late", wave)
+    check(b.sent == [0xa5]*3 and b.received == [0, 2, 0], "Incorrect stretched reply")
+    check_segments(rows, segments)
+    return "stretch ACK 17, NACK 31 and STOP 1024 clocks"
+
+
+def swap(b, wave):
+    segments = i2c_segments(b, ("i2c_stretch", "i2c_nack"))
+    b.load("host_uart")
+    first_tx = len(b.stimulus)
+    b.stream([0x53, 0x100], 0)
+    rows = b.simulate("swap", wave)
+    check(b.sent == [0xa5, 0xa5, 0x53, 0x100] and b.received == [0, 2], "Bad ACK or NACK feedback")
+    check_segments(rows, segments)
     check_uart(rows[first_tx:], [0x53])
     return "I2C stretch/ACK and NACK, then UART without a global reset"
 
 
-TESTS = {f.__name__: f for f in (loader, capacity, registers, push, echo, restart, spi, uart, swap)}
+TESTS = {f.__name__: f for f in (loader, capacity, registers, push, echo, restart, spi, uart, swap,
+                                recovery, decode, uart_rx, wait_recovery, i2c_late)}
 
 
 def main():
@@ -317,7 +467,7 @@ def main():
             print(f"[FAIL] {name} {exc}", file=sys.stderr)
             return 1
         print(f"[PASS] {name:<10} {report}")
-        if args.wave and name in ("spi", "swap", "uart"):
+        if args.wave and name in ("spi", "swap", "uart", "uart_rx", "i2c_late"):
             print("Host TX", " ".join(f"0x{x:02X}" for x in bench.sent))
             print("Host RX", " ".join(f"0x{x:02X}" for x in bench.received) or "(none)")
         total += len(bench.rows)

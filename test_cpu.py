@@ -1,4 +1,25 @@
+from pathlib import Path
+from assembler import assemble
 from cpu import ProtocolCPU
+
+FIRMWARE = Path(__file__).resolve().parent / "firmware"
+
+
+def load_program(cpu, name):
+    words = assemble((FIRMWARE / f"{name}.asm").read_text(encoding="utf-8"))
+    if not 0 < len(words) <= len(cpu.instruction_memory):
+        raise ValueError(f"Invalid program size for {name}")
+    cpu.instruction_memory[:len(words)] = words
+
+
+def cycles(cpu, limit=20000):
+    for step in range(limit):
+        if cpu.halted:
+            return
+        yield step
+    if not cpu.halted:
+        raise AssertionError(f"No HALT after {limit} steps at PC={cpu.pc:02X}")
+
 
 def resolve_open_drain(cpu, pin, external_low=False):
 
@@ -51,9 +72,7 @@ def test_i2c_tx():
 
     cpu = ProtocolCPU()
 
-    cpu.load_hex(
-        "firmware/i2c_tx.hex"
-    )
+    load_program(cpu, "i2c_tx")
 
     captured_bits = []
 
@@ -67,7 +86,7 @@ def test_i2c_tx():
 
     history = []
 
-    while not cpu.halted:
+    for _ in cycles(cpu):
 
         # Feed actual I2C wire levels into CPU
         update_i2c_inputs(
@@ -185,13 +204,11 @@ def test_i2c_start_stop():
 
     cpu = ProtocolCPU()
 
-    cpu.load_hex(
-        "firmware/i2c_start_stop.hex"
-    )
+    load_program(cpu, "i2c_start_stop")
 
     history = []
 
-    while not cpu.halted:
+    for _ in cycles(cpu):
 
         cpu.step()
 
@@ -249,9 +266,7 @@ def test_i2c_clock_stretch():
 
     cpu = ProtocolCPU()
 
-    cpu.load_hex(
-        "firmware/i2c_tx.hex"
-    )
+    load_program(cpu, "i2c_tx")
 
     previous_scl = 1
 
@@ -263,7 +278,7 @@ def test_i2c_clock_stretch():
     waitpin_pc = None
     stalled_cycles = 0
 
-    while not cpu.halted:
+    for _ in cycles(cpu):
 
         # After the transaction has started and SCL has
         # already been driven LOW, wait for the master
@@ -340,12 +355,12 @@ def test_spi_tx():
 
     cpu = ProtocolCPU()
 
-    cpu.load_hex("firmware/spi_tx.hex")
+    load_program(cpu, "spi_tx")
 
     captured_bits = []
     previous_sclk = 0
 
-    while not cpu.halted:
+    for _ in cycles(cpu):
 
         cpu.step()
 
@@ -378,11 +393,11 @@ def test_uart_tx():
 
     cpu = ProtocolCPU()
 
-    cpu.load_hex("firmware/uart_tx.hex")
+    load_program(cpu, "uart_tx")
 
     tx_history = []
 
-    while not cpu.halted:
+    for _ in cycles(cpu):
 
         cpu.step()
 
@@ -472,9 +487,9 @@ def test_uart_rx():
 
     cpu = ProtocolCPU()
 
-    cpu.load_hex("firmware/uart_rx.hex")
+    load_program(cpu, "uart_rx")
 
-    while not cpu.halted:
+    for _ in cycles(cpu):
 
         cycle = cpu.cycle_count
 
@@ -529,9 +544,12 @@ def test_uart_rx():
     print("UART receive test passed!")
 
 
-test_spi_tx()
-test_uart_tx()
-test_uart_rx()
-test_i2c_start_stop()
-test_i2c_tx()
-test_i2c_clock_stretch()
+if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Enable Python assertions to run tests")
+    test_spi_tx()
+    test_uart_tx()
+    test_uart_rx()
+    test_i2c_start_stop()
+    test_i2c_tx()
+    test_i2c_clock_stretch()
