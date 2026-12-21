@@ -14,7 +14,7 @@ If your root Makefile includes `verification/rtl.mk`, the shorter `make check` a
 
 `make check` includes `make python-tests` and `make smoke`. The Python examples assemble the checked-in sources directly and enforce a 20,000-step limit per protocol test. Generate a standalone image only when needed with e.g. `python3 assembler.py firmware/spi_tx.asm`. The short ADD smoke test writes its waveform to `obj_dir/smoke/protocol_cpu.vcd`.
 
-## Reproduce one failure and explain it
+## Inspect a passing trace and inject a failure
 
 ![Timing detail from the passing RTL trace](i2c_stretch.png)
 
@@ -49,7 +49,7 @@ Use `make -f verification/rtl.mk TARGET` with one of the following targets.
 | protocols | 6 | 52,516 | SPI transmit, UART transmit/receive and three I²C target responses |
 | regression | 23 | 56,818 | All directed tests above |
 | random | 8 | 2,048 | Seeded, legal straight-line programs ending with HALT at address 255 |
-| check | 31 | 58,866 | Lint, directed tests and one random seed |
+| check | 31 core programs | 58,866 core cycles | Also runs lint, Python tests and the separate smoke bench |
 
 Each test resets the core for two clocks and checks for state changes on two extra clocks after HALT. Those four clocks are excluded from the totals. The normal build uses assertions, timing and VCD trace support. The watchdog allows 20,000 execution cycles and 256 instruction words per program.
 
@@ -125,6 +125,6 @@ Run `make -f verification/rtl.mk coverage` to replay the integrated depth-four e
 
 ## Qualify a committed V1 candidate
 
-From a clean Git checkout on Linux or WSL, run `python3 verification/release.py`. Commit the patch first. The runner clones HEAD locally into temporary storage and never pushes. Set TMPDIR to a Linux filesystem with room for two UVM builds. Use Python 3.11+ with venv and pip, Git, Make, a C++20 compiler and Verilator for ordinary tests. The first run needs network access for the isolated UVM and formal tools. Synthesis uses the formal installation of YoWASP Yosys. The normal build and coverage have separate directories.
+From a clean Git checkout on Linux or WSL, run `python3 verification/release.py`. Commit all intended changes first. The runner clones HEAD locally into temporary storage and never pushes. Set TMPDIR to a Linux filesystem with room for two UVM builds. Use Python 3.11+ with venv and pip, Git, Make, a C++20 compiler and Verilator for ordinary tests. The first run needs network access for the isolated UVM and formal tools. Synthesis uses the formal installation of YoWASP Yosys. The normal build and coverage have separate directories.
 
 By default the suites run sequentially. With enough RAM and CPU, `RELEASE_JOBS=2 UVM_JOBS=2 python3 verification/release.py` runs two suites concurrently. The runner saves logs under `obj_dir/release/`. Only a successful run prints `RELEASE_PASS` and creates a ZIP containing the tested commit, tree, checksums, logs, formal results and coverage report. Preserve that ZIP outside the build directory. A new commit requires a new run for evidence tied to that commit. An XC7 estimate does not establish board timing.

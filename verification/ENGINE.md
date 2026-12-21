@@ -8,7 +8,7 @@ make -f verification/rtl.mk engine-wave DEMO=swap
 gtkwave obj_dir/engine_4/swap.vcd
 ```
 
-The default run checks 23 directed CPU tests, eight seeded programs and fourteen integration tests. The final line for seed 314159 and FIFO depth four is `PASS: 14 engine tests, 140632 clock edges checked`. The host suite includes reset and image transfer edges. If the old assembler reports a missing I/O dispatcher, the existing image builder uses its I/O encoder directly.
+The default run checks 23 directed CPU tests, eight seeded programs and fourteen integration tests. The final line for seed 314159 and FIFO depth four is `PASS: 14 engine tests, 140632 clock edges checked`. The host suite includes reset and image transfer edges.
 
 ## Demo
 
