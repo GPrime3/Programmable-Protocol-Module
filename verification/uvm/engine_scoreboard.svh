@@ -37,6 +37,22 @@ class engine_scoreboard extends uvm_subscriber #(observation);
         endcase
     endfunction
 
+    // Match the accepted firmware at PUSH. A different program of the
+    // same length must not claim this cross. Ignore trailing words.
+    function bit timed_gpio_push(bit [1:0] idx);
+        if (pc != 8 || image.size() < 10) return 0;
+        return image[0] == 16'h4e1e &&
+               image[1] == {5'b10000,idx,9'b0} &&
+               image[2] == {5'b00111,idx,8'h0f,1'b0} &&
+               image[3][15:12] == 4'h5 && image[3][11:0] inside {[2:16]} &&
+               image[4] == 16'h6f00 &&
+               image[5] == {5'b00110,idx ^ 2'd1,8'h40,1'b0} &&
+               image[6] == 16'h7408 &&
+               image[7] == {4'h2,idx,2'b0,4'h7,4'b0} &&
+               image[8] == {5'b10001,idx,9'b0} &&
+               image[9] == 16'h0200;
+    endfunction
+
     function void execute(insn_t w, observation t);
         bit [1:0] d=w[11:10], s=w[9:8], io=w[10:9];
         bit [7:0] mask=w[8:1], next_pc=pc+8'd1;
@@ -91,7 +107,7 @@ class engine_scoreboard extends uvm_subscriber #(observation);
                     push_regs[io]=1;
                     // The timed GPIO program branches on the masked input. INC
                     // can subsequently change Z, so use the saved branch result.
-                    if (t.d.fixture==DIRECT && image.size()==10)
+                    if (t.d.fixture==DIRECT && timed_gpio_push(io))
                         gpio_cross[{branch_zero,io}]=1;
                 end
             end else begin
@@ -193,7 +209,9 @@ class engine_scoreboard extends uvm_subscriber #(observation);
             tx_bins,rx_bins,pull_stalls,push_stalls,replace_tx,replace_rx,drain),UVM_LOW)
         `uvm_info("LOADER",$sformatf("live block=%0d partial=%0d overflow=%0d bounds fault=%0d PC255=%0d full reset/stop=%0d/%0d",
             blocked_load,early_run,overflow_hit,trap_hit,top_addr,reset_busy,stop_busy),UVM_LOW)
-        if (!(&op_seen) || !(&cond_seen) || !(&pull_regs) || !(&push_regs) || !(&gpio_cross) ||
+        if (!(&gpio_cross))
+            `uvm_fatal("GPIO_CROSS","Missing timed GPIO branch/register combination")
+        if (!(&op_seen) || !(&cond_seen) || !(&pull_regs) || !(&push_regs) ||
             !(&tx_bins) || !(&rx_bins) || waits==0 || pin_stalls==0 || pull_stalls==0 ||
             push_stalls==0 || replace_tx==0 || replace_rx==0 || drain<8 || blocked_load==0 ||
             early_run==0 || overflow_hit==0 || trap_hit==0 || top_addr==0 ||

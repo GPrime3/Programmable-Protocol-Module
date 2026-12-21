@@ -161,7 +161,11 @@ class engine_sequence extends uvm_sequence #(bus_cycle);
         bit [7:0] pins = nonzero ? 8'h40 : 8'h00;
         // Host word -> masked OUT, WAIT, WAITPIN 7 HIGH, IN next reg from pin 6,
         // BZ skips INC, then return the selected register. Stall RX until HALT.
-        prog.push_back(16'h4e1e);
+        // Negative test keeps the length and PUSH but omits DIR for one bin.
+        if ($test$plusargs("GPIO_LOOKALIKE") && nonzero && idx==3)
+            prog.push_back(16'h0000);
+        else
+            prog.push_back(16'h4e1e);
         prog.push_back({5'b10000,idx,9'b0});
         prog.push_back({5'b00111,idx,8'h0f,1'b0});
         prog.push_back({4'h5,7'b0,p.wait_n});

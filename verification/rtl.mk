@@ -33,7 +33,21 @@ regression: $(SIM)
 architecture:
 	$(PYTHON) -m unittest -v verification.test_architecture
 
-check: lint architecture regression random
+check: lint architecture regression random python-tests smoke
+
+.PHONY: python-tests smoke
+python-tests:
+	@output=$$($(PYTHON) -c 'import test_assembler, test_cpu') && test -z "$$output"
+	$(PYTHON) test_assembler.py
+	$(PYTHON) test_cpu.py
+
+smoke: obj_dir/smoke/Vtb_protocol_cpu
+	cd obj_dir/smoke && ./Vtb_protocol_cpu
+
+obj_dir/smoke/Vtb_protocol_cpu: rtl/protocol_cpu.sv verification/tb_protocol_cpu.sv verification/rtl.mk
+	mkdir -p $(@D)
+	$(VERILATOR) --binary --timing --trace --assert -Wall --top-module tb_protocol_cpu --Mdir $(@D) $(filter %.sv,$^)
+	touch "$@"
 
 random: $(SIM)
 	$(PYTHON) -m verification.random_alu --seed $(SEED)

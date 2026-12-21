@@ -12,6 +12,8 @@ gtkwave obj_dir/core_regression/i2c_stretch.vcd
 
 If your root Makefile includes `verification/rtl.mk`, the shorter `make check` also works.
 
+`make check` includes `make python-tests` and `make smoke`. The Python examples assemble the checked-in sources directly and enforce a 20,000-step limit per protocol test. Generate a standalone image only when needed with e.g. `python3 assembler.py firmware/spi_tx.asm`. The short ADD smoke test writes its waveform to `obj_dir/smoke/protocol_cpu.vcd`.
+
 ## Reproduce one failure and explain it
 
 ![Timing detail from the passing RTL trace](i2c_stretch.png)

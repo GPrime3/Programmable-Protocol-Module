@@ -75,7 +75,9 @@ These tests verify local cancellation and subsequent execution with simulated pe
 
 Three more runs keep firmware unchanged and perturb the test stimulus. An undeclared SPI stop must fail the idle check, a UART abort in the start bit must fail the phase check, and an inverted I²C target response must fail the ACK check. Only the matching first pin-checker error counts.
 
-The six `negative_*.log` files intentionally contain a UVM fatal report. Normal `seed_*.log` runs must have no warnings, errors or fatals. If firmware moves a WAIT, review the guarded instruction addresses in `engine_faults.py`.
+The scoreboard credits a GPIO cross bin on an accepted PUSH after matching the timed program in the observed loader words. The saved BZ result selects one of two rows and the PUSH register selects one of four columns. The seventh negative test replaces DIR with NOP in one case while preserving the image length and PUSH. The expected failure is `[GPIO_CROSS]` with mask `f7` instead of `ff`.
+
+The seven `negative_*.log` files intentionally contain a UVM fatal report. Normal `seed_*.log` runs must have no warnings, errors or fatals. If firmware moves a WAIT, review the guarded instruction addresses in `engine_faults.py`.
 
 ## Recorded simulation results
 
@@ -88,4 +90,4 @@ Verilator 5.54.0, UVM 1.2, Z3 4.13.4 and FIFO depth 4. Each positive run passed 
 | 271828 | 107,792 | 290 | 251 | 14 |
 | Total | 323,311 | 853 | 736 | 42 |
 
-Seed 314159 detected all three timing mutations and three recovery faults. The table counts each positive seed once. The 18 recovery cases are directed and are separate from the 42 randomized traffic plans. Counts can differ with another toolchain. The bundled UVM macros and library produce nonfatal width and unsigned-comparison warnings at compilation. The UVM report counts refer to simulation.
+Seed 314159 detected all three timing mutations, three recovery faults and the GPIO lookalike. The table counts each positive seed once. The 18 recovery cases are directed and are separate from the 42 randomized traffic plans. Counts can differ with another toolchain. The bundled UVM macros and library produce nonfatal width and unsigned-comparison warnings at compilation. The UVM report counts refer to simulation.

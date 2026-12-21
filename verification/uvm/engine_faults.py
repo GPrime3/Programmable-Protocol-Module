@@ -1,5 +1,6 @@
-"""Require the correct first pin-checker error for timing and recovery faults."""
+"""Require the correct first diagnostic for timing, recovery and coverage faults."""
 from argparse import ArgumentParser
+import re
 from pathlib import Path
 from shutil import copyfile
 from subprocess import PIPE, STDOUT, run
@@ -20,7 +21,7 @@ RECOVERY = (
 )
 
 
-def check(name, reason, seed, *, pc=None, before=None, argument=None):
+def check(name, reason, seed, *, pc=None, before=None, argument=None, report="PINS"):
     with TemporaryDirectory(prefix="protocol-uvm-") as tmp:
         target = Path(tmp) / BUILD
         target.mkdir(parents=True)
@@ -43,8 +44,18 @@ def check(name, reason, seed, *, pc=None, before=None, argument=None):
         # UVM 1.2 can call $finish with exit code zero on a fatal report.
         failures = [line for line in result.stdout.splitlines()
                     if line.startswith(("UVM_FATAL ", "UVM_ERROR ")) and " : " not in line]
-        if (result.returncode < 0 or not failures or "[PINS]" not in failures[0]
-                or reason not in failures[0] or "ENGINE_OBSERVED" in result.stdout):
+        if (result.returncode < 0 or not failures or f"[{report}]" not in failures[0]
+                or reason not in failures[0]):
+            raise RuntimeError(f"Did not catch the expected {name} violation. See {log}")
+        # A final check can emit the observation count after UVM calls $finish
+        # in the same time slot. Require the exact fatal summary in this case.
+        if report == "GPIO_CROSS":
+            if (len(failures) != 1 or not failures[0].startswith("UVM_FATAL ")
+                    or not re.search(r"(?m)^UVM_FATAL +: +1 *$", result.stdout)
+                    or not re.search(r"(?m)^UVM_ERROR +: +0 *$", result.stdout)
+                    or "GPIO(Z x register)=f7 " not in result.stdout):
+                raise RuntimeError(f"Expected only the missing nonzero R3 bin. See {log}")
+        elif "ENGINE_OBSERVED" in result.stdout:
             raise RuntimeError(f"Did not catch the expected {name} violation. See {log}")
         label = name if argument else f"{name} PC {pc}"
         print(f"[DETECTED] {label}: {reason}")
@@ -58,4 +69,6 @@ if __name__ == "__main__":
         check(name, reason, seed, pc=pc, before=before)
     for name, argument, reason in RECOVERY:
         check(name, reason, seed, argument=argument)
-    print("PASS: 3 one-cycle timing faults and 3 recovery faults detected by UVM")
+    check("gpio_cross", "Missing timed GPIO branch/register combination", seed,
+          argument="GPIO_LOOKALIKE", report="GPIO_CROSS")
+    print("PASS: 3 timing faults, 3 recovery faults and 1 GPIO coverage fault detected by UVM")

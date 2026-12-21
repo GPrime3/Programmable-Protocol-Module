@@ -139,13 +139,16 @@ def run_tests():
     print("All encoding tests passed!")
 
 
+def test_parser():
+    assert parse_instruction_line("ADD R0, R1") == ("ADD", ["R0", "R1"])
+    assert parse_instruction_line("WAIT 10 ; delay") == ("WAIT", ["10"])
+    assert parse_instruction_line("NOP") == ("NOP", [])
+    assert parse_label("loop:") == "loop"
+
+
 if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Enable Python assertions to run tests")
     run_tests()
-
-
-from parsing import parse_instruction_line
-
-print(parse_instruction_line("ADD R0, R1"))
-print(parse_instruction_line("WAIT 10 ; delay"))
-print(parse_instruction_line("NOP"))
-print(parse_label("loop:"))
+    test_parser()
+    test_square_wave()
